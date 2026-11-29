@@ -9,7 +9,7 @@ let inflight = null;
 
 async function fetchFeatured() {
     const [items, count] = await Promise.all([
-        fetchAPI('/songs?limit=6&sort=latest'),
+        fetchAPI('/songs?limit=6&sort=random'),
         fetchAPI('/songs/count'),
     ]);
     songs.value = items;

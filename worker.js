@@ -132,6 +132,7 @@ const SONG_SORT_ORDERS = Object.freeze({
     oldest: 'coalesce(pubdate, 0) ASC, id ASC',
     'view-desc': 'coalesce(stat_view, 0) DESC, id DESC',
     'view-asc': 'coalesce(stat_view, 0) ASC, id ASC',
+    random: 'RANDOM()',
 });
 
 export default {
