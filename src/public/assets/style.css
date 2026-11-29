@@ -21,6 +21,8 @@
     --font-display: 'Fraunces', 'Noto Serif SC', serif;
     --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
     --font-body: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    /* 首页 hero 右侧插画（默认是星尘的图，子站可用 theme.heroBg 覆盖成自己的图或 none） */
+    --hero-bg-image: url('/images/hero-bg.webp');
     /* 移动端越界回弹露出的是 html 的背景，不是 body 的——不设的话在深色
        系统主题下会闪出黑边。overscroll-behavior-y 再把回弹本身压住。 */
     background: var(--paper);
@@ -109,6 +111,7 @@ a {
     width: 100%;
     z-index: 1000;
     background: rgba(7, 7, 13, 0.86);
+    background: color-mix(in srgb, var(--paper) 86%, transparent);
     backdrop-filter: blur(6px);
     font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-backdrop-filter: blur(6px);
@@ -173,6 +176,24 @@ a {
     margin-left: 5px;
     font-size: 0.62em;
     opacity: 0.6;
+}
+
+/* 子站提示：您当前在 XX 站点 */
+.nav-brand .nav-brand-site {
+    font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 0.68rem;
+    letter-spacing: 0.04em;
+    color: var(--ink-faint);
+    white-space: nowrap;
+    /* 整块是父级 RouterLink，别让它自己也变成链接样式 */
+    pointer-events: none;
+}
+
+@media (max-width: 720px) {
+    /* 窄屏导航本来就挤，这条提示先藏起来 */
+    .nav-brand .nav-brand-site {
+        display: none;
+    }
 }
 
 .nav-brand:hover {
@@ -565,6 +586,7 @@ a {
         left: 0;
         width: 100%;
         background: rgba(7, 7, 13, 0.97);
+    background: color-mix(in srgb, var(--paper) 97%, transparent);
         padding: 8px 24px 16px;
         gap: 0;
         border-bottom: 1px solid var(--line-strong);
@@ -621,12 +643,26 @@ a {
     margin: 8px 0 48px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
+    /* 第二层是站点插画，可由主题覆盖（--hero-bg-image: none 表示不画） */
     background-image:
         radial-gradient(130% 110% at 28% 18%, transparent 38%, rgba(7, 7, 13, 0.6) 100%),
-        url('/images/hero-bg.webp');
+        var(--hero-bg-image);
+    /* 遮罩跟随站点底色，子站不会盖着一层尘站的冷黑 */
+    background-image:
+        radial-gradient(130% 110% at 28% 18%, transparent 38%, color-mix(in srgb, var(--paper) 60%, transparent) 100%),
+        var(--hero-bg-image);
     background-size: 100% 100%, cover;
     background-position: center, center 30%;
     background-repeat: no-repeat, no-repeat;
+}
+
+/* 站点可选的光晕层（--hero-glow），默认不画，不影响尘站 */
+.hero-section::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--hero-glow, none);
+    pointer-events: none;
 }
 
 .hero-content {
@@ -638,10 +674,17 @@ a {
     align-items: center;
 }
 
+/* 关掉 hero 插画的站点：文字单独占一列，别留半屏空白 */
+.hero-content--text-only {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 780px;
+}
+
 /* 文字区自带底板，保证不管画面哪一部分露在后面都能读清 */
 .hero-text {
     padding: 22px 26px;
     background: linear-gradient(135deg, rgba(7, 7, 13, 0.88), rgba(7, 7, 13, 0.74) 65%, rgba(7, 7, 13, 0.56));
+    background: linear-gradient(135deg, color-mix(in srgb, var(--paper) 88%, transparent), color-mix(in srgb, var(--paper) 74%, transparent) 65%, color-mix(in srgb, var(--paper) 56%, transparent));
     border: 1px solid var(--line);
     border-radius: var(--radius);
     backdrop-filter: blur(2px);
