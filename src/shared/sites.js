@@ -310,6 +310,9 @@ SITES.medium5 = {
   },
   copy: {
     mark: '五维基地',
+    // 左上角品牌名与提示固定成尘站的说法
+    brandName: '星尘粉丝站',
+    siteHint: '（您当前在全员站点）',
     siteTitle: '五维基地',
     dailyTitle: '五维日报',
     hero: {
