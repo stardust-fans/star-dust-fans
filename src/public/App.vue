@@ -2,8 +2,8 @@
   <SiteComingSoon v-if="comingSoon" :site="site" />
 
   <template v-else>
-    <CosmicBackground v-if="!fullBleed" />
-    <SnowfallLayer v-if="!fullBleed" />
+    <CosmicBackground v-if="showBackground" />
+    <SnowfallLayer v-if="showBackground" />
     <NavBar v-if="!hideChrome" />
     <div id="content" :class="{ 'content-full': fullBleed }">
       <RouterView />
@@ -25,6 +25,7 @@ import ToastContainer from './components/ToastContainer.vue';
 import Live2DCompanion from './components/Live2DCompanion.vue';
 import SiteComingSoon from './components/SiteComingSoon.vue';
 import { useSite } from './composables/useSite.js';
+import { siteBackground } from '../shared/sites.js';
 
 const route = useRoute();
 const { site, load } = useSite();
@@ -32,6 +33,11 @@ const { site, load } = useSite();
 // 整幅页面不渲染底部栏，也关掉站点背景的 WebGL（被全屏内容完全遮住）
 const fullBleed = computed(() => Boolean(route.meta.fullBleed));
 const hideChrome = computed(() => Boolean(route.meta.hideChrome));
+
+// 站点可以用 background.enabled = false 整层关掉背景（全员站就是这样）
+const showBackground = computed(
+  () => !fullBleed.value && siteBackground(site.value?.key).enabled !== false
+);
 
 // 未开放的子站只显示「建设中」，不加载任何现有站点的内容
 const comingSoon = computed(() => Boolean(site.value) && site.value.status !== 'live');

@@ -275,7 +275,86 @@ export const SITES = {
 };
 
 // 展示顺序（选择面板 / 站点列表）
-export const SITE_ORDER = ['stardust', 'shian', 'chiyu', 'haiyi', 'yongye', 'cangqiong', 'muxin'];
+// ===== 全员站（五维基地）：把各站内容库聚合到一起展示 =====
+// aggregate: true → Worker 会把 songs/fanart/shop/daily 在所有内容库里查一遍再合并
+SITES.medium5 = {
+  key: 'medium5',
+  name: '五维基地',
+  en: 'Medium5',
+  tagline: '五维介质 · 全员站',
+  colors: ['#9999FF', '#FFFF00'],
+  origins: ['medium5.stardustinfinity.top'],
+  contentDb: null,
+  aggregate: true,
+  status: 'live',
+  // 全员站不挂桌宠、不画星座插画
+  features: { live2d: false, forum: true, shop: true, heroVisual: false },
+  theme: {
+    cobalt: '#9999FF',
+    gold: '#FFFF00',
+    paper: '#07070d',
+    paperRaised: '#0d0e1a',
+    ink: '#e7e8f2',
+    inkSoft: '#b9bce0',
+    inkMuted: '#85889f',
+    inkFaint: '#4d5070',
+    heroBg: 'none',
+    heroGlow: 'none',
+  },
+  // 背景整层关掉：不画星空、不画粒子、不画雪花
+  background: {
+    enabled: false,
+    snow: { enabled: false },
+    crystal: { disabled: true },
+    particles: { disabled: true },
+  },
+  copy: {
+    mark: '五维基地',
+    siteTitle: '五维基地',
+    dailyTitle: '五维日报',
+    hero: {
+      badge: 'MEDIUM5 · 平行四界 · 五维介质',
+      title: '五维基地',
+      subtitle: '五维介质全员聚集地',
+      desc: ['平行四界与五维介质的全部作品，', '在这里收在一处。'],
+      info: [
+        { label: '企划', value: '五维介质 · 平行四界' },
+        { label: '成员', value: '星尘 · 海伊 · 苍穹 · 赤羽 · 诗岸 · 牧心 · 永夜Minus' },
+        { label: '应援色', value: '钴蓝 #9999FF → 金黄 #FFFF00' },
+      ],
+      aboutTitle: '关于平行四界与五维介质',
+      aboutSubtitle: '从一家公司到一个宇宙',
+      aboutCards: [
+        {
+          index: '01 · 起点',
+          title: '平行四界',
+          lines: ['2016 年，北京福托科技推出星尘', '中文 VOCALOID 的第一批“众星”就此落地'],
+        },
+        {
+          index: '02 · 企划',
+          title: '五维介质',
+          lines: ['以五种元素构筑的虚拟歌手企划', '火 · 水 · 风 · 土 · 以太'],
+        },
+        {
+          index: '03 · 成员',
+          title: '五位歌姬',
+          lines: ['苍穹 · 海伊 · 赤羽 · 诗岸 · 牧心', '各自对应一种元素与一处“介质”'],
+        },
+        {
+          index: '04 · 此刻',
+          title: '仍在生长',
+          lines: ['从 VOCALOID 到 Synthesizer V', '从一张立绘到一千多首投稿'],
+        },
+      ],
+    },
+    about: {
+      title: '关于五维基地',
+      subtitle: '一个由爱好者维护的平行四界 · 五维介质聚合站',
+    },
+    footer: '',
+  },
+};
+export const SITE_ORDER = ['stardust', 'shian', 'chiyu', 'haiyi', 'yongye', 'cangqiong', 'muxin', 'medium5'];
 
 // 所有站点域名（校验"这个附件 URL 是否属于本站体系"时用）
 export const SITE_HOSTS = new Set(

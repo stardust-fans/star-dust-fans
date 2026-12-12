@@ -135,6 +135,72 @@ const SONG_SORT_ORDERS = Object.freeze({
     random: 'RANDOM()',
 });
 
+// ===== 全员站（medium5）：跨库聚合 =====
+const CONTENT_BINDING_SITE = {
+    DB: 'stardust',
+    DB_SHIAN: 'shian',
+    DB_CHIYU: 'chiyu',
+    DB_HAIYI: 'haiyi',
+    DB_YONGYE: 'yongye',
+    DB_CANGQIONG: 'cangqiong',
+    DB_MUXIN: 'muxin',
+};
+
+function sortAggregatedSongs(rows, sort) {
+    const list = [...rows];
+    switch (sort) {
+        case 'random':
+            for (let i = list.length - 1; i > 0; i -= 1) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [list[i], list[j]] = [list[j], list[i]];
+            }
+            return list;
+        case 'oldest':
+            return list.sort((a, b) => (a.pubdate || 0) - (b.pubdate || 0));
+        case 'view-desc':
+            return list.sort((a, b) => (b.stats?.view || 0) - (a.stats?.view || 0));
+        case 'view-asc':
+            return list.sort((a, b) => (a.stats?.view || 0) - (b.stats?.view || 0));
+        default:
+            return list.sort((a, b) => (b.pubdate || 0) - (a.pubdate || 0));
+    }
+}
+
+function mapSongRow(row, adminList) {
+    return {
+                id: row.id,
+                bvid: row.bvid,
+                title: row.title || '未知标题',
+                cover: row.cover_url || '',
+                description: row.description || '',
+                pubdate: row.pubdate || 0,
+                duration: row.duration || 0,
+                stats: {
+                    view: row.stat_view || 0,
+                    danmaku: row.stat_danmaku || 0,
+                    reply: row.stat_reply || 0,
+                    favorite: row.stat_favorite || 0,
+                    coin: row.stat_coin || 0,
+                    share: row.stat_share || 0,
+                    like: row.stat_like || 0,
+                },
+                owner: {
+                    name: row.owner_name || '',
+                    mid: row.owner_mid || 0,
+                    face: row.owner_face || '',
+                },
+                is_masterpiece: row.is_masterpiece === 1,
+                is_national_team: row.is_national_team === 1,
+                is_gods_descend: row.is_gods_descend === 1,
+                is_legend: row.is_legend === 1,
+                special_tags: row.special_tags ? JSON.parse(row.special_tags) : [],
+                collaboration_details: row.collaboration_details,
+                status: row.status,
+                ...(adminList ? { flag_reason: row.flag_reason || '' } : {}),
+            
+    };
+}
+
 export default {
     async fetch(request, env, ctx) {
         try {
@@ -198,6 +264,28 @@ async function handleRequest(request, env, ctx) {
 
     // 本次请求的内容库句柄（所有内容查询都用它，身份查询继续用 env.DB）
     const siteDb = contentDb(currentSite);
+
+// 当前环境里可用的内容库（按站点标记）
+function contentDbList() {
+    return Object.entries(CONTENT_BINDING_SITE)
+        .filter(([binding]) => env[binding])
+        .map(([binding, site]) => ({ site, db: env[binding] }));
+}
+
+// 在每一个内容库上跑同一条查询，合并结果并打上 site 标记
+async function queryAcrossSites(build) {
+    const lists = await Promise.all(contentDbList().map(async ({ site, db }) => {
+        try {
+            const result = await build(db).all();
+            return (result.results || []).map((row) => ({ ...row, site }));
+        } catch (error) {
+            console.warn('跨库查询跳过 ' + site + ': ' + error.message);
+            return [];
+        }
+    }));
+    return lists.flat();
+}
+
 
     // 当前请求的源：上传地址用它拼，子站不会拿到尘站域名
     const requestOrigin = url.origin;
@@ -321,6 +409,21 @@ async function handleRequest(request, env, ctx) {
             const safeLimit = Number.isNaN(limit) ? 1000 : Math.min(Math.max(limit, 1), 1000);
             const safeOffset = Number.isNaN(offset) ? 0 : Math.max(offset, 0);
 
+            // 全员站：跨库聚合，排序后再分页
+            if (currentSite?.aggregate && !adminList) {
+                const rows = await queryAcrossSites((db) => db.prepare(`
+                    SELECT id, bvid, title, cover_url, description, duration, pubdate,
+                           owner_name, owner_mid, owner_face,
+                           stat_view, stat_danmaku, stat_reply, stat_favorite, stat_coin, stat_share, stat_like,
+                           is_masterpiece, is_national_team, is_gods_descend, is_legend,
+                           special_tags, collaboration_details, status
+                    FROM songs
+                    WHERE ${where}
+                `).bind(...params));
+                const mapped = rows.map((row) => ({ ...mapSongRow(row, false), site: row.site }));
+                const sorted = sortAggregatedSongs(mapped, sort);
+                return jsonResponse(sorted.slice(safeOffset, safeOffset + safeLimit));
+            }
             const stmt = siteDb.prepare(`
                 SELECT id, bvid, title, cover_url, description, duration, pubdate,
                        owner_name, owner_mid, owner_face,
@@ -334,37 +437,7 @@ async function handleRequest(request, env, ctx) {
             `);
             const result = await stmt.bind(...params, safeLimit, safeOffset).all();
 
-            const songs = (result.results || []).map(row => ({
-                id: row.id,
-                bvid: row.bvid,
-                title: row.title || '未知标题',
-                cover: row.cover_url || '',
-                description: row.description || '',
-                pubdate: row.pubdate || 0,
-                duration: row.duration || 0,
-                stats: {
-                    view: row.stat_view || 0,
-                    danmaku: row.stat_danmaku || 0,
-                    reply: row.stat_reply || 0,
-                    favorite: row.stat_favorite || 0,
-                    coin: row.stat_coin || 0,
-                    share: row.stat_share || 0,
-                    like: row.stat_like || 0,
-                },
-                owner: {
-                    name: row.owner_name || '',
-                    mid: row.owner_mid || 0,
-                    face: row.owner_face || '',
-                },
-                is_masterpiece: row.is_masterpiece === 1,
-                is_national_team: row.is_national_team === 1,
-                is_gods_descend: row.is_gods_descend === 1,
-                is_legend: row.is_legend === 1,
-                special_tags: row.special_tags ? JSON.parse(row.special_tags) : [],
-                collaboration_details: row.collaboration_details,
-                status: row.status,
-                ...(adminList ? { flag_reason: row.flag_reason || '' } : {}),
-            }));
+            const songs = (result.results || []).map(row => mapSongRow(row, adminList));
 
             return jsonResponse(songs);
         } catch (error) {
@@ -434,6 +507,10 @@ async function handleRequest(request, env, ctx) {
         }
         try {
             const { where, params } = songFilter(url.searchParams, adminList);
+            if (currentSite?.aggregate) {
+                const lists = await queryAcrossSites((db) => db.prepare(`SELECT COUNT(*) as total FROM songs WHERE ${where}`).bind(...params));
+                return jsonResponse({ total: lists.reduce((sum, row) => sum + (row.total || 0), 0) });
+            }
             const stmt = siteDb.prepare(`SELECT COUNT(*) as total FROM songs WHERE ${where}`);
             const result = await stmt.bind(...params).first();
             return jsonResponse({ total: result?.total || 0 });
@@ -446,6 +523,16 @@ async function handleRequest(request, env, ctx) {
     // ===== 1.5 GET /api/daily =====
     if (path === '/api/daily' && method === 'GET') {
         try {
+            // 全员站：跨库聚合日报
+            if (currentSite?.aggregate) {
+                const rows = await queryAcrossSites((db) => db.prepare(`
+                    SELECT id, title, content, source_url, cover_url, publish_date
+                    FROM daily
+                    WHERE status = 'published'
+                `).all());
+                rows.sort((a, b) => String(b.publish_date || '').localeCompare(String(a.publish_date || '')) || (b.id - a.id));
+                return jsonResponse(rows);
+            }
             const stmt = siteDb.prepare(`
                 SELECT id, title, content, source_url, cover_url, publish_date
                 FROM daily
@@ -503,6 +590,15 @@ async function handleRequest(request, env, ctx) {
     // ===== 1.6 GET /api/fanart =====
     if (path === '/api/fanart' && method === 'GET') {
         try {
+            // 全员站：跨库聚合同人
+            if (currentSite?.aggregate) {
+                const rows = await queryAcrossSites((db) => db.prepare(`
+                    SELECT id, title, author, description, image_url, bilibili_url, source_url, type, tags, attachments
+                    FROM fanart
+                    WHERE status = 'published'
+                `).all());
+                return jsonResponse(rows);
+            }
             const stmt = siteDb.prepare(`
                 SELECT id, title, author, description, image_url, bilibili_url, source_url, type, tags, attachments
                 FROM fanart
@@ -520,6 +616,15 @@ async function handleRequest(request, env, ctx) {
     // ===== 1.7 GET /api/shop =====
     if (path === '/api/shop' && method === 'GET') {
         try {
+            // 全员站：跨库聚合量贩
+            if (currentSite?.aggregate) {
+                const rows = await queryAcrossSites((db) => db.prepare(`
+                    SELECT id, title, description, price, image_url, bilibili_url, xianyu_url, other_url, status
+                    FROM shop
+                    WHERE status IN ('waiting', 'shipped')
+                `).all());
+                return jsonResponse(rows);
+            }
             const stmt = siteDb.prepare(`
                 SELECT id, title, description, price, image_url, bilibili_url, xianyu_url, other_url, status
                 FROM shop

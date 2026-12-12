@@ -628,7 +628,7 @@ describe('Multi-site config', () => {
     it('exposes every station in display order without leaking DB bindings', async () => {
         const data = await (await req('/api/site')).json();
         expect(data.sites.map((site) => site.key)).toEqual([
-            'stardust', 'shian', 'chiyu', 'haiyi', 'yongye', 'cangqiong', 'muxin',
+            'stardust', 'shian', 'chiyu', 'haiyi', 'yongye', 'cangqiong', 'muxin', 'medium5',
         ]);
         expect(data.sites[1]).toMatchObject({ name: '诗岸', en: 'Shian', status: 'live' });
         expect(data.sites[2]).toMatchObject({ name: '赤羽', en: 'Chiyu', status: 'live' });
@@ -688,6 +688,23 @@ describe('Multi-site content databases', () => {
         expect(root.current.theme).toBeNull();
     });
 
+    it('aggregates every content database on the all-member site', async () => {
+        await env.DB.prepare(
+            "INSERT OR REPLACE INTO songs (id, bvid, title, status) VALUES (9901, 'BVMAINSITE', '主站曲目', 'published')"
+        ).run();
+        await env.DB_SHIAN.prepare(
+            "INSERT OR REPLACE INTO songs (id, bvid, title, status) VALUES (9902, 'BVSHIANSITE', '诗岸曲目', 'published')"
+        ).run();
+
+        const res = await fetchHost('medium5.stardustinfinity.top', '/api/songs?limit=1000');
+        expect(res.status).toBe(200);
+        const rows = await res.json();
+        const titles = rows.map((row) => row.title);
+        expect(titles).toContain('主站曲目');
+        expect(titles).toContain('诗岸曲目');
+        // 每条都带站点标记，前端才能区分来源
+        expect(rows.find((row) => row.title === '诗岸曲目').site).toBe('shian');
+    });
     it('treats <key>.localhost as that site for local preview', async () => {
         const shian = await (await fetchHost('shian.localhost:5173', '/api/site')).json();
         expect(shian.current.key).toBe('shian');

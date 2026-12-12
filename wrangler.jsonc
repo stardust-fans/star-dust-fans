@@ -83,7 +83,11 @@
     {
       "pattern": "muxin.stardustinfinity.top",
       "custom_domain": true
-    }
+    },
+      {
+        "pattern": "medium5.stardustinfinity.top",
+        "custom_domain": true
+      }
   ],
   "workers_dev": true,
   "preview_urls": true,
