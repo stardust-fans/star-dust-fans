@@ -419,7 +419,9 @@ async function queryAcrossSites(build) {
                            special_tags, collaboration_details, status
                     FROM songs
                     WHERE ${where}
-                `).bind(...params));
+                    ORDER BY ${order}
+                    LIMIT ?
+                `).bind(...params, safeOffset + safeLimit));
                 const mapped = rows.map((row) => ({ ...mapSongRow(row, false), site: row.site }));
                 const sorted = sortAggregatedSongs(mapped, sort);
                 return jsonResponse(sorted.slice(safeOffset, safeOffset + safeLimit));
