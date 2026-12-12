@@ -86,6 +86,14 @@ body::after {
     pointer-events: none;
 }
 
+/* 雪花层（@erikwatson/snowfall）：盖在内容之上、导航栏之下，不吃鼠标事件 */
+#snowfall {
+    position: fixed;
+    inset: 0;
+    z-index: 500;
+    overflow: hidden;
+    pointer-events: none;
+}
 .cosmic-fall {
     position: fixed;
     inset: 0;
