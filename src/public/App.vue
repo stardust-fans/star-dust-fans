@@ -3,6 +3,7 @@
 
   <template v-else>
     <CosmicBackground v-if="!fullBleed" />
+    <SnowfallLayer v-if="!fullBleed" />
     <NavBar v-if="!hideChrome" />
     <div id="content" :class="{ 'content-full': fullBleed }">
       <RouterView />
@@ -17,6 +18,7 @@
 import { computed, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import CosmicBackground from './components/CosmicBackground.vue';
+import SnowfallLayer from './components/SnowfallLayer.vue';
 import NavBar from './components/NavBar.vue';
 import AppFooter from './components/AppFooter.vue';
 import ToastContainer from './components/ToastContainer.vue';

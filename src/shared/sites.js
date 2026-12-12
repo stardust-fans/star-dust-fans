@@ -412,9 +412,15 @@ export const DEFAULT_BACKGROUND = {
     motion: 'diagonal',
   },
   particles: {
-    colors: ['#ffe9a8', '#bcd0ff', '#ffffff', '#c7a2ff'],
-    density: 74,
-  },
+        colors: ['#ffe9a8', '#bcd0ff', '#ffffff', '#c7a2ff'],
+        density: 74,
+    },
+    // 雪花层（@erikwatson/snowfall）：默认全站开启，单站用 snow.enabled = false 关掉
+    snow: {
+        enabled: true,
+        colour: '#ffffff',
+        density: 90,
+    },
 };
 
 export function siteBackground(keyOrSite) {
@@ -422,7 +428,7 @@ export function siteBackground(keyOrSite) {
   const own = (SITES[key] || SITES[DEFAULT_SITE])?.background || {};
   return {
     crystal: { ...DEFAULT_BACKGROUND.crystal, ...(own.crystal || {}) },
-    particles: { ...DEFAULT_BACKGROUND.particles, ...(own.particles || {}) },
+    particles: { ...DEFAULT_BACKGROUND.particles, ...(own.particles || {}) }, snow: { ...DEFAULT_BACKGROUND.snow, ...(own.snow || {}) },
   };
 }
 
