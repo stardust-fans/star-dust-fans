@@ -72,13 +72,15 @@ const { site } = useSite();
 const copy = computed(() => siteCopy(site.value?.key));
 
 // 品牌名也跟着站点走（默认站是「星尘」）
-const brandName = computed(() => site.value?.name || "星尘");
+// 品牌名默认用站名；copy.brandName 可以固定成别的（全员站就固定显示星尘粉丝站）
+const brandName = computed(() => copy.value.brandName || site.value?.name || "星尘");
 
 // 子站才提示「您当前在 XX 站点」，默认站不显示
 const siteHint = computed(() => {
   const current = site.value;
   if (!current || current.key === DEFAULT_SITE) return "";
-  return `（您当前在${current.name}站点）`;
+  // copy.siteHint 可整句覆盖（全员站用的是「你当前在全员站点」）
+  return copy.value.siteHint || `（您当前在${current.name}站点）`;
 });
 
 function openStations() {

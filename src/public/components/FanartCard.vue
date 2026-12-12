@@ -28,6 +28,7 @@
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { FANART_TYPE_LABELS } from '../../shared/constants.js';
+import { SITES } from '../../shared/sites.js';
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -59,6 +60,12 @@ const coverSrc = computed(() => {
 });
 
 function goDetail() {
+  // 全员站聚合来的数据带 site：跳到内容所属站点，避免本站在自己的库里查不到
+  const host = SITES[props.item.site]?.origins?.[0];
+  if (host && host !== window.location.host) {
+    window.location.href = `https://${host}/fanart/${props.item.id}`;
+    return;
+  }
   router.push(`/fanart/${props.item.id}`);
 }
 </script>
