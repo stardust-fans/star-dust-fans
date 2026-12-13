@@ -531,7 +531,7 @@ async function queryAcrossSites(build) {
                     SELECT id, title, content, source_url, cover_url, publish_date
                     FROM daily
                     WHERE status = 'published'
-                `).all());
+                `));
                 rows.sort((a, b) => String(b.publish_date || '').localeCompare(String(a.publish_date || '')) || (b.id - a.id));
                 return jsonResponse(rows);
             }
@@ -598,7 +598,7 @@ async function queryAcrossSites(build) {
                     SELECT id, title, author, description, image_url, bilibili_url, source_url, type, tags, attachments
                     FROM fanart
                     WHERE status = 'published'
-                `).all());
+                `));
                 return jsonResponse(rows);
             }
             const stmt = siteDb.prepare(`
@@ -624,7 +624,7 @@ async function queryAcrossSites(build) {
                     SELECT id, title, description, price, image_url, bilibili_url, xianyu_url, other_url, status
                     FROM shop
                     WHERE status IN ('waiting', 'shipped')
-                `).all());
+                `));
                 return jsonResponse(rows);
             }
             const stmt = siteDb.prepare(`

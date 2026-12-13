@@ -25,16 +25,17 @@
             :key="station.key"
             type="button"
             class="station-card"
-            :class="{ 'is-live': station.status === 'live', 'is-soon': station.status !== 'live' }"
+            :class="{ 'is-live': station.status === 'live', 'is-soon': station.status !== 'live', 'is-current': station.key === currentKey }"
             :style="cardStyle(station)"
-            :aria-label="`${station.name}站${station.status === 'live' ? '，当前站点' : '，敬请期待'}`"
+            :aria-label="`${station.name}站${station.key === currentKey ? '，当前站点' : station.status === 'live' ? '，可进入' : '，敬请期待'}`"
             @click="pick(station)"
           >
             <span class="station-name">{{ station.name }}</span>
             <span class="station-en">{{ station.en }}</span>
             <span class="station-line" aria-hidden="true"></span>
             <span class="station-foot">
-              <span v-if="station.status === 'live'" class="station-badge is-live">当前站点</span>
+              <span v-if="station.key === currentKey" class="station-badge is-live">当前站点</span>
+              <span v-else-if="station.status === 'live'" class="station-badge is-enter">可进入</span>
               <span v-else class="station-badge is-soon">敬请期待</span>
               <span v-if="station.tagline" class="station-tagline">{{ station.tagline }}</span>
             </span>
@@ -48,8 +49,9 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { siteList, stationColors } from '../../shared/sites.js';
+import { useSite } from '../composables/useSite.js';
 import { useToast } from '../composables/useToast.js';
 
 const props = defineProps({
@@ -59,6 +61,9 @@ const props = defineProps({
 const emit = defineEmits(['update:open', 'select']);
 
 const STATIONS = siteList();
+const { site } = useSite();
+// 当前站点只能按 key 判断，status === 'live' 只是"已开放"
+const currentKey = computed(() => site.value?.key || '');
 const { showToast } = useToast();
 const panelRef = ref(null);
 const closeBtn = ref(null);
@@ -78,6 +83,11 @@ function close() {
 }
 
 function pick(station) {
+  if (station.key === currentKey.value) {
+    showToast(`你已经在${station.name}站了`, 'info');
+    close();
+    return;
+  }
   if (station.status !== 'live') {
     showToast(`${station.name}站还在建设中，敬请期待`, 'info');
     return;
@@ -311,8 +321,17 @@ onBeforeUnmount(() => {
   color: var(--station-from);
 }
 
+.station-badge.is-enter {
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
+}
+
 .station-badge.is-soon {
   color: var(--ink-faint);
+}
+
+.station-card.is-current {
+  cursor: default;
 }
 
 .station-card.is-soon {

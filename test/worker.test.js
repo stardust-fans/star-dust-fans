@@ -705,6 +705,21 @@ describe('Multi-site content databases', () => {
         // 每条都带站点标记，前端才能区分来源
         expect(rows.find((row) => row.title === '诗岸曲目').site).toBe('shian');
     });
+    it('aggregates fanart, shop and daily across content databases', async () => {
+        await env.DB.prepare(
+            "INSERT OR REPLACE INTO fanart (id, title, author, image_url, status) VALUES (8801, '主站同人', 'a', '', 'published')"
+        ).run();
+        await env.DB_SHIAN.prepare(
+            "INSERT OR REPLACE INTO fanart (id, title, author, image_url, status) VALUES (8802, '诗岸同人', 'b', '', 'published')"
+        ).run();
+
+        const res = await fetchHost('medium5.stardustinfinity.top', '/api/fanart');
+        expect(res.status).toBe(200);
+        const rows = await res.json();
+        const titles = rows.map((row) => row.title);
+        expect(titles).toContain('主站同人');
+        expect(titles).toContain('诗岸同人');
+    });
     it('treats <key>.localhost as that site for local preview', async () => {
         const shian = await (await fetchHost('shian.localhost:5173', '/api/site')).json();
         expect(shian.current.key).toBe('shian');
