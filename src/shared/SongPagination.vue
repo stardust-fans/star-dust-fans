@@ -49,26 +49,33 @@ const pages = computed(() => {
   margin-top: 24px;
   padding-top: 20px;
   border-top: 1px solid var(--line);
-  color: var(--ink-soft);
-  font-size: 0.85rem;
+  color: var(--ink-muted);
+  font-family: var(--font-body);
+  font-size: 0.84rem;
 }
 .page-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .page-buttons button {
-  min-height: 36px;
-  min-width: 36px;
-  padding: 6px 10px;
-  border: 1px solid var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  min-width: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--paper-raised);
+  background: transparent;
   color: var(--ink-soft);
-  font: inherit;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease);
 }
-.page-buttons button:hover:not(:disabled),
-.page-buttons button[aria-current="page"] { border-color: var(--cobalt); color: var(--cobalt); }
-.page-buttons button:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
-.page-buttons button:disabled { opacity: 0.4; cursor: default; }
-.page-ellipsis { padding: 0 2px; }
+.page-buttons button:hover:not(:disabled) { border-color: var(--cobalt-soft); color: var(--ink); background: var(--cobalt-wash); }
+.page-buttons button[aria-current="page"] { border-color: var(--cobalt); color: var(--cobalt); background: var(--cobalt-wash); }
+.page-buttons button:focus-visible { outline: 2px solid var(--cobalt-soft); outline-offset: 2px; }
+.page-buttons button:disabled { opacity: 0.35; cursor: default; }
+.page-ellipsis { padding: 0 4px; color: var(--ink-faint); }
 @media (max-width: 480px) {
   .song-pagination { justify-content: center; }
   .page-summary { width: 100%; text-align: center; }

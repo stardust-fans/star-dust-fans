@@ -25,18 +25,24 @@ import ToastContainer from './components/ToastContainer.vue';
 import Live2DCompanion from './components/Live2DCompanion.vue';
 import SiteComingSoon from './components/SiteComingSoon.vue';
 import { useSite } from './composables/useSite.js';
+import { useBackgroundPreference } from './composables/useBackgroundPreference.js';
 import { siteBackground } from '../shared/sites.js';
 
 const route = useRoute();
 const { site, load } = useSite();
+const { backgroundEnabled } = useBackgroundPreference();
 
 // 整幅页面不渲染底部栏，也关掉站点背景的 WebGL（被全屏内容完全遮住）
 const fullBleed = computed(() => Boolean(route.meta.fullBleed));
 const hideChrome = computed(() => Boolean(route.meta.hideChrome));
 
-// 站点可以用 background.enabled = false 整层关掉背景（全员站就是这样）
+// 站点可以用 background.enabled = false 整层关掉背景（全员站就是这样）；
+// 用户在「设置 → 页面显示」里也可以关闭动态背景特效（本地偏好）。
 const showBackground = computed(
-  () => !fullBleed.value && siteBackground(site.value?.key).enabled !== false
+  () =>
+    backgroundEnabled.value &&
+    !fullBleed.value &&
+    siteBackground(site.value?.key).enabled !== false
 );
 
 // 未开放的子站只显示「建设中」，不加载任何现有站点的内容

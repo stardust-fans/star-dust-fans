@@ -79,7 +79,6 @@
                 type="checkbox"
                 :value="tag.name"
                 v-model="form.tags"
-                style="display: none;"
               />
               {{ tag.name }}
             </label>
@@ -561,22 +560,39 @@ onMounted(loadTags);
 }
 
 .tag-option {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 6px 14px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: 100px;
+  border-radius: 999px;
   background: var(--paper);
   color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  transition: all 0.2s var(--ease);
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease);
   user-select: none;
 }
 
+.tag-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.tag-option:focus-within {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 2px;
+}
+
 .tag-option:hover {
-  border-color: var(--cobalt-soft);
+  border-color: var(--line-strong);
   color: var(--ink);
 }
 
@@ -598,22 +614,48 @@ onMounted(loadTags);
 
 .tag-add-row input {
   flex: 1;
+  min-height: var(--control-height-sm);
   padding: 6px 12px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   color: var(--ink);
-  font-size: 0.85rem;
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.tag-add-row input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+.tag-add-row input:focus {
+  outline: none;
+  border-color: var(--cobalt);
+  box-shadow: var(--control-ring);
 }
 
 .tag-add-row button {
-  padding: 6px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-sm);
+  padding: 0 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: transparent;
   color: var(--ink);
-  font-size: 0.8rem;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
   cursor: pointer;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease);
+}
+
+.tag-add-row button:hover {
+  border-color: var(--cobalt-soft);
+  color: var(--cobalt);
+  background: var(--cobalt-wash);
 }
 
 .attachment-list {
@@ -637,18 +679,26 @@ onMounted(loadTags);
 }
 
 .attachment-list li button {
-  padding: 2px 8px;
+  padding: 3px 10px;
   background: transparent;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   color: var(--ink-muted);
-  font-size: 0.75rem;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
   cursor: pointer;
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease), background 0.18s var(--ease);
 }
 
 .attachment-list li button:hover {
-  color: #ff6b6b;
-  border-color: #ff6b6b;
+  color: #ff8f8f;
+  border-color: rgba(255, 107, 107, 0.5);
+  background: rgba(255, 107, 107, 0.08);
+}
+
+.attachment-list li button:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 2px;
 }
 
 .image-list li {

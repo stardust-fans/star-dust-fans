@@ -187,45 +187,71 @@ onUnmounted(() => {
 <style scoped>
 .lyrics-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
 .lyrics-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
-.lyrics-toolbar { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.lyrics-toolbar { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
 .lyrics-search { flex: 1; min-width: 0; }
-.lyrics-search input,
-.lyrics-sort select {
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--line-strong);
+.lyrics-search input {
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 10px 14px 10px 42px;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--paper-raised);
+  background-color: var(--paper-raised);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Ccircle cx='7.5' cy='7.5' r='5' fill='none' stroke='%2385889f' stroke-width='1.5'/%3E%3Cpath d='M11.5 11.5 16 16' fill='none' stroke='%2385889f' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 14px center;
+  background-size: 18px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.92rem;
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.lyrics-search input::placeholder { color: var(--ink-faint); opacity: 1; }
+.lyrics-search input:hover { border-color: var(--line-strong); }
+.lyrics-search input:focus { outline: none; border-color: var(--cobalt); box-shadow: var(--control-ring); }
+.lyrics-sort { display: flex; align-items: center; gap: 8px; color: var(--ink-soft); font-size: 0.85rem; white-space: nowrap; }
+.lyrics-sort select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: var(--control-height);
+  padding: 10px 38px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background-color: var(--paper-raised);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%2385889f' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 12px;
   color: var(--ink);
   font: inherit;
   font-size: 0.9rem;
+  cursor: pointer;
+  color-scheme: dark;
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
 }
-.lyrics-search input { width: 100%; }
-.lyrics-search input::placeholder { color: var(--ink-muted); }
-.lyrics-sort { display: flex; align-items: center; gap: 8px; color: var(--ink-soft); }
-.lyrics-search input:focus,
-.lyrics-sort select:focus { outline: 2px solid var(--cobalt); outline-offset: 2px; }
-.vocal-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.lyrics-sort select:hover { border-color: var(--line-strong); }
+.lyrics-sort select:focus { outline: none; border-color: var(--cobalt); box-shadow: var(--control-ring); }
+.vocal-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .vocal-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 32px;
-  padding: 4px 14px;
+  padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: 100px;
+  border-radius: 999px;
   background: transparent;
   color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  transition: border-color 0.2s var(--ease), color 0.2s var(--ease), background 0.2s var(--ease);
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease);
 }
-.vocal-tab span { color: var(--ink-faint); font-size: 0.7rem; }
-.vocal-tab:hover { border-color: var(--cobalt-soft); color: var(--ink); }
+.vocal-tab span { color: var(--ink-faint); font-family: var(--font-mono); font-size: 0.72rem; }
+.vocal-tab:hover { border-color: var(--line-strong); color: var(--ink); }
 .vocal-tab[aria-pressed="true"] { border-color: var(--cobalt); color: var(--cobalt); background: var(--cobalt-wash); }
 .vocal-tab[aria-pressed="true"] span { color: var(--cobalt-soft); }
-.vocal-tab:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.vocal-tab:focus-visible { outline: 2px solid var(--cobalt-soft); outline-offset: 2px; }
 .lyrics-results { margin: 16px 0; color: var(--ink-muted); font-family: var(--font-mono); font-size: 0.75rem; }
 .album-card {
   background: var(--paper-raised);
@@ -269,33 +295,35 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   min-height: 40px;
-  padding: 8px 14px;
+  padding: 0 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
   text-decoration: none;
-  transition: border-color 0.2s var(--ease), background 0.2s var(--ease);
+  transition: border-color 0.18s var(--ease), background 0.18s var(--ease), color 0.18s var(--ease);
 }
-.album-download:hover { border-color: var(--cobalt); background: var(--cobalt-wash); }
+.album-download:hover { border-color: var(--cobalt-soft); background: var(--cobalt-wash); color: var(--ink); }
+.album-download:focus-visible { outline: 2px solid var(--cobalt-soft); outline-offset: 2px; }
 .album-more {
   width: 100%;
   min-height: 40px;
   margin-top: 14px;
-  padding: 10px 0 0;
+  padding: 12px 0 0;
   border: none;
   border-top: 1px solid var(--line);
   background: none;
   color: var(--ink-soft);
   font: inherit;
-  font-size: 0.82rem;
+  font-family: var(--font-body);
+  font-size: 0.84rem;
   text-align: left;
   cursor: pointer;
-  transition: color 0.2s var(--ease);
+  transition: color 0.18s var(--ease);
 }
 .album-more:hover { color: var(--cobalt); }
-.album-more:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.album-more:focus-visible { outline: 2px solid var(--cobalt-soft); outline-offset: 2px; }
 .lyrics-license { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); color: var(--ink-muted); font-size: 0.8rem; }
 .lyrics-license a { color: var(--cobalt); text-underline-offset: 4px; }
 .lyrics-license p + p { margin-top: 8px; }

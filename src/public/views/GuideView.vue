@@ -49,6 +49,7 @@
         <button
           v-for="route in routes"
           :key="route.id"
+          type="button"
           :ref="(element) => setRouteButton(element, route.id)"
           class="route-tab"
           :class="{ selected: activeRoute === route.id }"
@@ -77,6 +78,7 @@
           <button
             v-for="(section, index) in visibleSections"
             :key="section.id"
+            type="button"
             :class="{
               current: activeSection === section.id,
               done: readSections.has(section.id),
@@ -126,6 +128,7 @@
             </div>
             <button
               v-if="index < visibleSections.length - 1"
+              type="button"
               class="next-stop"
               @click="
                 completeAndNext(section.id, visibleSections[index + 1].id)
@@ -144,6 +147,7 @@
               </template>
               <button
                 v-else
+                type="button"
                 class="next-stop finish-button"
                 @click="completeRoute(section.id)"
               >
@@ -436,14 +440,15 @@ h1 {
   gap: 0.9rem;
   padding: 1.1rem 1.2rem;
   color: var(--ink);
+  font-family: var(--font-body);
   text-align: left;
   background: var(--paper-raised, #0d0e1a);
   border: 1px solid var(--line, rgba(190, 193, 224, 0.14));
   border-radius: var(--radius, 3px);
   cursor: pointer;
   transition:
-    border-color 0.2s ease,
-    transform 0.2s ease;
+    border-color 0.18s ease,
+    transform 0.18s ease;
 }
 .route-tab:hover,
 .route-tab:focus-visible,
@@ -452,6 +457,10 @@ h1 {
 }
 .route-tab:hover {
   transform: translateY(-2px);
+}
+.route-tab:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 2px;
 }
 .route-tab.selected {
   background: var(--cobalt-wash, rgba(153, 153, 255, 0.08));
@@ -523,7 +532,9 @@ h1 {
   border: 0;
   border-bottom: 1px solid var(--line);
   cursor: pointer;
-  font-size: 0.78rem;
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  transition: color 0.18s var(--ease), background 0.18s var(--ease);
 }
 .guide-map button span {
   color: var(--ink-faint);
@@ -532,6 +543,14 @@ h1 {
 .guide-map button b {
   color: var(--ink-faint);
   font-weight: 400;
+}
+.guide-map button:hover {
+  color: var(--ink-soft);
+  background: rgba(255, 255, 255, 0.025);
+}
+.guide-map button:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: -2px;
 }
 .guide-map button.current {
   color: var(--ink);
@@ -591,26 +610,51 @@ h1 {
 }
 .route-link {
   color: var(--gold);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   text-decoration: none;
   border-bottom: 1px solid var(--gold-soft);
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+.route-link:hover {
+  color: var(--ink);
+  border-bottom-color: var(--ink-muted);
+}
+.route-link:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 3px;
+  border-radius: 2px;
 }
 .next-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
   margin-top: 1.7rem;
-  padding: 0.7rem 1rem;
-  color: var(--ink);
+  padding: 0 18px;
+  color: var(--ink-soft);
   background: transparent;
   border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
   cursor: pointer;
-  font: 0.78rem var(--font-mono);
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease), background 0.18s var(--ease);
 }
 .next-stop:hover,
 .next-stop:focus-visible {
-  border-color: var(--gold);
+  border-color: var(--cobalt-soft);
+  color: var(--ink);
+  background: var(--cobalt-wash);
+}
+.next-stop:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 2px;
 }
 .next-stop span {
   color: var(--gold);
-  margin-left: 0.5rem;
 }
 .finish-note {
   margin-top: 1.7rem;

@@ -185,21 +185,34 @@ onBeforeUnmount(() => {
 
 .station-close {
   flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--line);
-  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: -4px -6px 0 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--ink-muted);
-  font-size: 0.9rem;
+  font-family: var(--font-body);
+  font-size: 1.2rem;
+  line-height: 1;
   cursor: pointer;
-  transition: border-color 0.2s var(--ease), color 0.2s var(--ease);
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease);
 }
 
 .station-close:hover,
 .station-close:focus-visible {
-  border-color: var(--cobalt);
-  color: var(--cobalt);
+  border-color: var(--line);
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.station-close:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 2px;
 }
 
 /* 横向自适应：宽屏 3~5 个，平板 2 个，手机 1 个 */
@@ -265,7 +278,7 @@ onBeforeUnmount(() => {
 }
 
 .station-card:focus-visible {
-  outline: 2px solid var(--cobalt);
+  outline: 2px solid var(--cobalt-soft);
   outline-offset: 2px;
 }
 
