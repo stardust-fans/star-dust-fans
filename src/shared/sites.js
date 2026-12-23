@@ -96,6 +96,11 @@ export const SITES = {
         title: '关于星尘粉丝站',
         subtitle: '一个由星尘爱好者维护的非官方站点',
       },
+      // 徽章成就：subject 用于「星尘新客 / 星尘名匠」等站名，universe 用于「星尘宇宙」
+      achievements: {
+        subject: '星尘',
+        universe: '星尘宇宙',
+      },
       footer: '✦ 众星为你· 皆降为尘 ✦',
     },
   },
@@ -157,6 +162,10 @@ export const SITES = {
       about: {
         title: '关于诗岸粉丝站',
         subtitle: '一个由诗岸爱好者维护的非官方站点',
+      },
+      achievements: {
+        subject: '诗岸',
+        universe: '诗岸宇宙',
       },
       footer: '✦ 落笔成诗，传于彼岸 ✦',
     },
@@ -233,6 +242,10 @@ export const SITES = {
         title: '关于赤羽粉丝站',
         subtitle: '一个由赤羽爱好者维护的非官方站点',
       },
+      achievements: {
+        subject: '赤羽',
+        universe: '赤羽宇宙',
+      },
       footer: '✦ 赤焰如火，羽翼飞扬 ✦',
     },
   },
@@ -244,6 +257,12 @@ export const SITES = {
     origins: ['haiyi.stardustinfinity.top'],
     contentDb: 'DB_HAIYI',
     status: 'soon',
+    copy: {
+      achievements: {
+        subject: '海伊',
+        universe: '海伊宇宙',
+      },
+    },
   },
   yongye: {
     key: 'yongye',
@@ -253,6 +272,12 @@ export const SITES = {
     origins: ['yongye.stardustinfinity.top'],
     contentDb: 'DB_YONGYE',
     status: 'soon',
+    copy: {
+      achievements: {
+        subject: '永夜',
+        universe: '永夜宇宙',
+      },
+    },
   },
   cangqiong: {
     key: 'cangqiong',
@@ -262,6 +287,12 @@ export const SITES = {
     origins: ['cangqiong.stardustinfinity.top'],
     contentDb: 'DB_CANGQIONG',
     status: 'soon',
+    copy: {
+      achievements: {
+        subject: '苍穹',
+        universe: '苍穹宇宙',
+      },
+    },
   },
   muxin: {
     key: 'muxin',
@@ -271,6 +302,12 @@ export const SITES = {
     origins: ['muxin.stardustinfinity.top'],
     contentDb: 'DB_MUXIN',
     status: 'soon',
+    copy: {
+      achievements: {
+        subject: '牧心',
+        universe: '牧心宇宙',
+      },
+    },
   },
 };
 
@@ -353,6 +390,10 @@ SITES.medium5 = {
     about: {
       title: '关于五维基地',
       subtitle: '一个由爱好者维护的平行四界 · 五维介质聚合站',
+    },
+    achievements: {
+      subject: '五维',
+      universe: '五维基地',
     },
     footer: '',
   },
@@ -437,12 +478,20 @@ export function siteCopy(keyOrSite) {
   const key = typeof keyOrSite === 'string' ? keyOrSite : keyOrSite?.key;
   const base = SITES[DEFAULT_SITE]?.copy || {};
   const own = (SITES[key] || SITES[DEFAULT_SITE])?.copy || {};
+  const baseAchievements = { ...(base.achievements || {}) };
+  // 站点名 / 宇宙名是站点身份，不该让没写 achievements 的子站回落成「星尘」。
+  // 未提供时留给前端按当前站名兜底。
+  if (key !== DEFAULT_SITE) {
+    delete baseAchievements.subject;
+    delete baseAchievements.universe;
+  }
   return {
     ...base,
     ...own,
     nav: { ...(base.nav || {}), ...(own.nav || {}) },
     hero: { ...(base.hero || {}), ...(own.hero || {}) },
     about: { ...(base.about || {}), ...(own.about || {}) },
+    achievements: { ...baseAchievements, ...(own.achievements || {}) },
   };
 }
 
