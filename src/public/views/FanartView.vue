@@ -149,40 +149,61 @@ onMounted(loadItems);
 
 .search-input {
   width: 100%;
-  padding: 10px 16px;
-  background: var(--paper);
+  min-height: var(--control-height);
+  padding: 10px 14px 10px 42px;
+  background-color: var(--paper);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Ccircle cx='7.5' cy='7.5' r='5' fill='none' stroke='%2385889f' stroke-width='1.5'/%3E%3Cpath d='M11.5 11.5 16 16' fill='none' stroke='%2385889f' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 14px center;
+  background-size: 18px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   color: var(--ink);
+  font-family: var(--font-body);
   font-size: 0.92rem;
   margin-bottom: 12px;
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.search-input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+.search-input:hover {
+  border-color: var(--line-strong);
 }
 
 .search-input:focus {
   outline: none;
-  border-color: var(--cobalt-soft);
+  border-color: var(--cobalt);
+  box-shadow: var(--control-ring);
 }
 
 .tag-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .tag-tab {
-  padding: 4px 14px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: 100px;
+  border-radius: 999px;
   background: transparent;
   color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  transition: all 0.2s var(--ease);
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background 0.18s var(--ease);
 }
 
 .tag-tab:hover {
-  border-color: var(--cobalt-soft);
+  border-color: var(--line-strong);
   color: var(--ink);
 }
 
@@ -190,5 +211,10 @@ onMounted(loadItems);
   border-color: var(--cobalt);
   color: var(--cobalt);
   background: var(--cobalt-wash);
+}
+
+.tag-tab:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 2px;
 }
 </style>

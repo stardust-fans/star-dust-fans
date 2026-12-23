@@ -273,26 +273,36 @@ onMounted(() => {
 }
 
 .btn-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
+  min-height: var(--control-height);
   margin-top: 10px;
-  padding: 12px;
+  padding: 0 22px;
   background: transparent;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  color: var(--ink-muted);
-  font-family: var(--font-mono);
+  color: var(--ink-soft);
+  font-family: var(--font-body);
   font-size: 0.9rem;
   cursor: pointer;
-  transition: color 0.2s var(--ease), border-color 0.2s var(--ease);
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease), background 0.18s var(--ease);
 }
 
 .btn-skip:hover:not(:disabled) {
   color: var(--ink);
-  border-color: var(--line-strong);
+  border-color: var(--cobalt-soft);
+  background: var(--cobalt-wash);
+}
+
+.btn-skip:focus-visible {
+  outline: 2px solid var(--cobalt-soft);
+  outline-offset: 2px;
 }
 
 .btn-skip:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 </style>

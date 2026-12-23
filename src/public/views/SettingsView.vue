@@ -13,6 +13,34 @@
     </div>
 
     <template v-else>
+      <!-- 页面显示 -->
+      <section class="settings-card">
+        <h2 class="settings-card-title">页面显示</h2>
+        <div class="settings-toggle-row">
+          <div class="settings-toggle-text">
+            <div class="settings-toggle-title">动态背景特效</div>
+            <p class="settings-hint">
+              星空、漂浮粒子和雪花。关闭后画面会更安静，也更省电；仅保存在当前浏览器。
+            </p>
+          </div>
+          <div class="settings-switch">
+            <span class="settings-switch-state" aria-hidden="true">
+              {{ backgroundEnabled ? '已开启' : '已关闭' }}
+            </span>
+            <button
+              type="button"
+              class="toggle-switch"
+              role="switch"
+              :aria-checked="backgroundEnabled"
+              aria-label="动态背景特效"
+              @click="setBackgroundEnabled(!backgroundEnabled)"
+            >
+              <span class="toggle-switch-knob"></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
       <!-- 头像 -->
       <section class="settings-card">
         <h2 class="settings-card-title">头像</h2>
@@ -190,10 +218,12 @@ import { useRouter } from "vue-router";
 import { API_BASE } from "../../shared/api.js";
 import { useLogin } from "../composables/useLogin.js";
 import { useAvatarUpload } from "../composables/useAvatarUpload.js";
+import { useBackgroundPreference } from "../composables/useBackgroundPreference.js";
 
 const router = useRouter();
 const { getToken, isAuthenticated, refreshUser, logout } = useLogin();
 const { uploadAvatar, isUploading } = useAvatarUpload();
+const { backgroundEnabled, setBackgroundEnabled } = useBackgroundPreference();
 
 const profile = ref({});
 const isLoading = ref(true);

@@ -21,7 +21,7 @@
         >{{ copy.mark }}</span>
         <span v-if="siteHint" class="nav-brand-site">{{ siteHint }}</span>
       </RouterLink>
-      <ul class="nav-menu" :class="{ open: menuOpen }">
+      <ul id="site-nav-menu" class="nav-menu" :class="{ open: menuOpen }">
         <li><RouterLink to="/" @click="closeMenu">{{ copy.nav.home }}</RouterLink></li>
         <li><RouterLink to="/videos" @click="closeMenu">{{ copy.nav.videos }}</RouterLink></li>
         <li><RouterLink to="/lyrics" @click="closeMenu">{{ copy.nav.lyrics }}</RouterLink></li>
@@ -41,8 +41,11 @@
         </li>
       </ul>
       <button
+        type="button"
         class="nav-toggle"
         aria-label="菜单"
+        aria-controls="site-nav-menu"
+        :aria-expanded="menuOpen"
         @click="menuOpen = !menuOpen"
       >
         <span></span><span></span><span></span>
