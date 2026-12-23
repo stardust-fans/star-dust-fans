@@ -81,6 +81,13 @@
         </div>
       </section>
 
+      <!-- 成就徽章（默认隐藏，?badges=preview 预览） -->
+      <AchievementShowcase
+        v-if="showAchievements"
+        :stats="achievementStats"
+        :preview="achievementPreview"
+      />
+
       <!-- 投稿列表 -->
       <section class="user-contributions">
         <h2 class="section-title">我的投稿</h2>
@@ -182,11 +189,18 @@
 
 <script setup>
 import { ref, computed, onMounted } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import AchievementShowcase from "../components/AchievementShowcase.vue";
 import { useLogin } from "../composables/useLogin.js";
 import { formatDate } from "../../shared/format.js";
 import { API_BASE } from "../../shared/api.js";
+import {
+  ACHIEVEMENTS_ENABLED,
+  buildAchievementStats,
+  shouldShowAchievements,
+} from "../../shared/achievements.js";
 
+const route = useRoute();
 const router = useRouter();
 const { getToken, isAuthenticated, logout } = useLogin();
 
@@ -220,6 +234,16 @@ const registerDays = computed(() => {
 const totalContributions = computed(() => {
   return fanartList.value.length + shopList.value.length;
 });
+
+const showAchievements = computed(() => shouldShowAchievements(route.query));
+const achievementPreview = !ACHIEVEMENTS_ENABLED;
+const achievementStats = computed(() =>
+  buildAchievementStats({
+    profile: userInfo.value,
+    fanart: fanartList.value,
+    shop: shopList.value,
+  }),
+);
 
 const statusLabel = (status) => {
   const labels = {

@@ -42,7 +42,7 @@ describe('Site config helpers', () => {
         expect(siteCopy('shian').mark).toBe('山山聚集地');
         expect(siteCopy(DEFAULT_SITE).mark).toBe('吸尘器聚集地');
         expect(siteCopy('chiyu').mark).toBe('赤草鸡聚集地');
-        // 海伊还没写 copy，应完整回落尘站
+        // 海伊没写的对应文案，应回落尘站
         expect(siteCopy('haiyi').hero.title).toBe(SITES[DEFAULT_SITE].copy.hero.title);
         expect(siteCopy('haiyi').nav.forum).toBe(SITES[DEFAULT_SITE].copy.nav.forum);
         expect(siteCopy('haiyi').mark).toBe(SITES[DEFAULT_SITE].copy.mark);
@@ -51,6 +51,20 @@ describe('Site config helpers', () => {
         expect(siteCopy('shian').siteTitle).toBe('诗岸粉丝站');
         expect(siteCopy('chiyu').dailyTitle).toBe('赤草鸡日报');
         expect(siteCopy('haiyi').dailyTitle).toBe(SITES[DEFAULT_SITE].copy.dailyTitle);
+    });
+
+    it('keeps achievement copy on each site instead of always using 星尘', () => {
+        expect(siteCopy('shian').achievements).toMatchObject({
+            subject: '诗岸',
+            universe: '诗岸宇宙',
+        });
+        expect(siteCopy('chiyu').achievements.subject).toBe('赤羽');
+        expect(siteCopy('haiyi').achievements.subject).toBe('海伊');
+        expect(siteCopy('medium5').achievements).toMatchObject({
+            subject: '五维',
+            universe: '五维基地',
+        });
+        expect(siteCopy(DEFAULT_SITE).achievements.subject).toBe('星尘');
     });
 
     it('resolves <key>.localhost for local preview', () => {

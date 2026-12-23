@@ -68,6 +68,13 @@
         </div>
       </section>
 
+      <!-- 成就徽章（默认隐藏，?badges=preview 预览） -->
+      <AchievementShowcase
+        v-if="showAchievements"
+        :stats="achievementStats"
+        :preview="achievementPreview"
+      />
+
       <!-- 同人作品 -->
       <section v-if="fanartList.length > 0" class="user-contributions">
         <h2 class="section-title">同人作品</h2>
@@ -132,8 +139,14 @@
 <script setup>
 import { ref, computed, onMounted, watch } from "vue";
 import { useRoute } from "vue-router";
+import AchievementShowcase from "../components/AchievementShowcase.vue";
 import { fetchAPI } from "../../shared/api.js";
 import { formatDate } from "../../shared/format.js";
+import {
+  ACHIEVEMENTS_ENABLED,
+  buildAchievementStats,
+  shouldShowAchievements,
+} from "../../shared/achievements.js";
 
 const route = useRoute();
 
@@ -158,6 +171,16 @@ const registerDays = computed(() => {
 const totalContributions = computed(() => {
   return fanartList.value.length + shopList.value.length;
 });
+
+const showAchievements = computed(() => shouldShowAchievements(route.query));
+const achievementPreview = !ACHIEVEMENTS_ENABLED;
+const achievementStats = computed(() =>
+  buildAchievementStats({
+    profile: userInfo.value,
+    fanart: fanartList.value,
+    shop: shopList.value,
+  }),
+);
 
 const parseUserDate = (value) => {
   if (
