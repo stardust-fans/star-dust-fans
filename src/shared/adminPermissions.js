@@ -11,6 +11,7 @@ export const ADMIN_PERMISSIONS = [
   { key: 'fanart', label: '同人作品', desc: '新增、修改、删除同人作品' },
   { key: 'shop', label: '量贩作品', desc: '新增、修改、删除量贩商品' },
   { key: 'tags', label: '标签管理', desc: '新增、删除分类标签' },
+  { key: 'lyrics', label: '歌词黑名单', desc: '维护全站歌词隐藏名单（含所有分站）' },
   { key: 'thanks', label: '特别感谢', desc: '维护特别感谢名单' },
   { key: 'audit', label: '安全记录', desc: '查看后台审计日志' },
 ];
@@ -32,6 +33,7 @@ export const ADMIN_ROUTE_PERMISSIONS = {
   fanart: 'fanart',
   shop: 'shop',
   tags: 'tags',
+  lyrics: 'lyrics',
   pending: 'review',
   'audit-log': 'audit',
   thanks: 'thanks',

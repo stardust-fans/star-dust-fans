@@ -326,3 +326,15 @@ CREATE TABLE IF NOT EXISTS saml_pending_requests (
 
 CREATE INDEX IF NOT EXISTS idx_saml_pending_requests_expiry
 ON saml_pending_requests (expires_at);
+
+-- 全站歌词隐藏名单（存在身份库，所有分站共用；song_title 为空串表示整张专辑；只影响歌词页，不修改上游下载文件）
+CREATE TABLE IF NOT EXISTS lrc_blacklist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    album_slug TEXT NOT NULL,
+    song_title TEXT NOT NULL DEFAULT '',
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_lrc_blacklist_target
+ON lrc_blacklist (album_slug, song_title);

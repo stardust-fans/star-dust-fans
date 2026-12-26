@@ -5,6 +5,7 @@ export const NAV_ITEMS = [
   { key: 'fanart', label: '同人作品', icon: 'fa-palette', scope: 'fanart' },
   { key: 'shop', label: '量贩管理', icon: 'fa-store', scope: 'shop' },
   { key: 'tags', label: '标签管理', icon: 'fa-tags', scope: 'tags' },
+  { key: 'lyrics', label: '歌词黑名单', icon: 'fa-file-circle-xmark', scope: 'lyrics' },
   { key: 'pending', label: '投稿审核', icon: 'fa-clock', scope: 'review' },
   { key: 'thanks', label: '特别感谢', icon: 'fa-heart', scope: 'thanks' },
   { key: 'audit-log', label: '安全记录', icon: 'fa-shield-halved', scope: 'audit' },
