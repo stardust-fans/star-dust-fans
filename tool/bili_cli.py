@@ -11,6 +11,7 @@
     python3 tool/bili_cli.py configure                      # 交互式配置站点地址与管理员账号密码
     python3 tool/bili_cli.py add --bvid BV1xxx BV1yyy        # 按 BV 号添加
     python3 tool/bili_cli.py add --search "星尘 原创"          # 按关键词搜索添加
+    python3 tool/bili_cli.py add --search "诗岸 原创" --singer 诗岸  # 切换目标歌姬/过滤策略
     python3 tool/bili_cli.py add --uid 123456                # 按 UP 主 UID 添加其投稿
     python3 tool/bili_cli.py add --favlist 123456            # 按收藏夹 ID 添加
     python3 tool/bili_cli.py update                          # 刷新站内全部歌曲的播放数据
@@ -29,14 +30,25 @@
     --skip-filter  跳过交互式筛选（适用于收藏夹等纯净数据源）
 
 搜索过滤参数（仅 --search 生效）：
-    --no-regex-filter   关闭"星尘相关性"过滤（恢复为不过滤）
+    --singer            目标歌姬 / 过滤策略（默认 星尘）；内置：
+                        星尘、诗岸、赤羽、海伊、永夜、苍穹、牧心；
+                        也可用站点 key（stardust/shian/chiyu/haiyi/yongye/cangqiong/muxin）
+                        或直接传其他关键词自定义策略
+    --no-regex-filter   关闭"目标歌姬相关性"过滤（恢复为不过滤）
     --exclude-regex     在默认规则基础上额外排除的标题正则（如 "榜单|合集"）
     --debug-filter      打印每个候选的命中/未命中原因，便于调规则
 
-星尘相关性判定（三组命中两组才保留）：
-    A 标题歌手位   标题里"星尘"出现在方括号 / 开头 / feat / cover / 翻唱 / 合作分隔处
+目标歌姬相关性判定（三组命中两组才保留；非音乐分区需要三组全中）：
+    A 标题歌手位   标题里目标歌姬名出现在方括号 / 开头歌手句式 / feat / cover / 翻唱 / 合作分隔处
     B 标题音乐词   标题含原创、曲、歌、翻唱、Cover、殿堂、PV、声库、VOCALOID 等
-    C 标签星尘系   视频标签含 星尘 / 星尘Infinity / 星尘v4 / SynthV / SV / Synthesizer V
+    C 标签明确歌姬 视频标签含目标歌姬名（如 星尘Infinity / 诗岸 / 赤羽）；
+                   SynthV / SV / Synthesizer V 等引擎标签不再单独作为歌姬证据
+
+非音乐分区（日常 / 游戏 / 绘画等）强制三组全中，并且标签里必须有音乐 /
+VOCALOID 类语境，避免星穹铁道、游戏角色、同名地点/影视等被吸进曲库。
+
+注意：--singer 只切换过滤策略，不会自动切换投稿站点；导入到其他分站时仍需把
+site_url 指向对应子域名（或用 BILI_CLI_SITE_URL 覆盖）。
 """
 import argparse
 import getpass
@@ -47,6 +59,7 @@ import re
 import sys
 import time
 import urllib.parse
+from functools import lru_cache
 from pathlib import Path
 
 import requests
@@ -70,28 +83,76 @@ MIXIN_KEY_ENC_TAB = [
 ]
 
 
-# ===== 新增：搜索标题 / 标签的"星尘相关性"过滤规则 =====
+# ===== 搜索标题 / 标签的"目标歌姬相关性"过滤规则 =====
 #
-# 目标：过滤掉搜索接口返回的无关视频（如洛天依原创、纯歌名、话题视频等），
-#      同时保留"星尘"作为虚拟歌手出现的各类写法（含榜单/合集）。
-# 策略：宁可错杀不可污染。三组信号，命中任意两组才保留：
-#   A. 标题里"星尘"处于"歌手句式位置"（方括号内 / 开头 / feat / cover / 翻唱 / 合作分隔）
+# 目标：过滤掉搜索接口返回的无关视频（如其他歌姬原创、纯歌名、话题视频、
+#      星穹铁道/游戏日常等），保留目标歌姬作为虚拟歌手出现的各类写法。
+#      --singer 会把下面所有"目标歌姬"位置替换成对应名字/关键词，复用同一套规则。
+# 策略：宁可错杀不可污染。三组信号，音乐分区命中任意两组才保留；
+#      非音乐分区必须三组全中：
+#   A. 标题里目标歌姬名处于"歌手句式位置"（方括号内 / 开头歌手句式 / feat /
+#      cover / 翻唱 / 合作分隔 / 带 Infinity·V4 等明确声库后缀）
 #   B. 标题同时含音乐/曲相关词
-#   C. 视频标签命中星尘系：星尘 / 星尘Infinity / 星尘v4 / SynthV / SV / Synthesizer V
+#   C. 视频标签明确含目标歌姬名（仅此；SynthV / SV 这类引擎标签不是歌姬证据）
 #
-# 相比"标题必须含星尘 且 (A 或 B)"：多了标签这一路证据，标题不写星尘、
-# 只在标签里挂了的稿件（以及标题只有曲名 + 标签写了星尘的）也能被捞回来。
+# 不再把 SynthV / SV 标签当作 C：那会让搜索"星尘"时大量洛天依等 SynthV
+# 歌曲只凭 B+C 被吸进来；同时把"非音乐分区需三组全中 + 标签有音乐语境"
+# 作为兜底，拦掉星穹铁道、同名地点/影视等只在标题/标签里带歌姬名的稿件。
 # 全部贪婪匹配，大小写不敏感。
 
-_RE_SINGER_POSITION = re.compile(
-    r"[\[【][^\]】]*星尘[^\]】]*[\]】]"      # 【星尘】/【星尘/诗岸】/【诗岸/星尘】/【星尘·洛天依】
-    r"|^\s*星尘"                              # 开头：星尘原创曲… / 星尘Infinity原创…
-    r"|\b(?:feat|ft|featuring)\.?\s*星尘"     # feat.星尘 / ft.星尘
-    r"|\bcover\s*[.:：]\s*星尘"               # cover.星尘 / cover:星尘
-    r"|翻唱\s*[.:：]\s*星尘"                  # 翻唱:星尘
-    r"|星尘\s*[·xX×&/、]\s*\S",               # 星尘·洛天依 / 星尘x诗岸 / 星尘&…
-    re.IGNORECASE,
+SINGER_ALIASES = {
+    "星尘": "星尘", "stardust": "星尘",
+    "诗岸": "诗岸", "shian": "诗岸",
+    "赤羽": "赤羽", "chiyu": "赤羽",
+    "海伊": "海伊", "haiyi": "海伊",
+    "永夜": "永夜", "yongye": "永夜",
+    "苍穹": "苍穹", "cangqiong": "苍穹",
+    "牧心": "牧心", "muxin": "牧心",
+}
+DEFAULT_SINGER = "星尘"
+
+
+def resolve_singer(value):
+    """把 --singer 的站点 key / 中文名映射为目标歌姬名；未知值按自定义关键词使用。"""
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("目标歌姬不能为空")
+    return SINGER_ALIASES.get(text.lower(), text)
+
+
+def singer_arg(value):
+    """argparse 用的 --singer 类型。"""
+    try:
+        return resolve_singer(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+_SINGER_START_SUFFIXES = (
+    r"(?:Infinity|V4|V3|Minus|AI|Clay|∞|官方|Official|原创|翻唱|cover|"
+    r"歌曲|合唱|独唱|演唱|摇滚|电子|流行|古风)"
 )
+_SINGER_VERSION_SUFFIXES = r"(?:Infinity|V4|V3|Minus|AI|Clay|∞|Official|官方)"
+
+
+@lru_cache(maxsize=None)
+def singer_position_re(singer):
+    """为目标歌姬构建"标题歌手句式位置"正则。"""
+    name = re.escape(resolve_singer(singer))
+    return re.compile(
+        rf"[\[【][^\]】]*{name}[^\]】]*[\]】]"      # 【星尘】/【星尘/诗岸】/【诗岸/星尘】
+        rf"|^\s*{name}{_SINGER_START_SUFFIXES}"  # 开头：星尘原创曲… / 诗岸原创…
+        rf"|\b(?:feat|ft|featuring)\.?\s*{name}" # feat.星尘 / ft.诗岸
+        rf"|\bcover\s*[.:：]\s*{name}"            # cover.星尘 / cover:诗岸
+        rf"|翻唱\s*[.:：]\s*{name}"               # 翻唱:星尘
+        rf"|{name}\s*[·xX×&/、和与]\s*\S"         # 星尘·洛天依 / 星尘x诗岸 / 星尘&…
+        rf"|{name}\s*{_SINGER_VERSION_SUFFIXES}", # 0ver:yday! / 星尘Infinity
+        re.IGNORECASE,
+    )
+
+
+# 旧调用兼容：默认歌姬仍为星尘
+_RE_SINGER_POSITION = singer_position_re(DEFAULT_SINGER)
 
 _RE_MUSIC_WORDS = re.compile(
     r"原创|曲|歌|翻唱|cover|feat|ft|"
@@ -102,17 +163,25 @@ _RE_MUSIC_WORDS = re.compile(
     re.IGNORECASE,
 )
 
-# 引擎类标签（星尘是 SynthV 声库，很多稿件标签只写引擎）
-_RE_ENGINE_TAG = re.compile(r"synth\s*v|synthesizers?\s*v", re.IGNORECASE)
-# 两字母缩写必须整段匹配，否则 substring 会误伤（例如 svs / svip）
-_ABBR_TAGS = {"sv"}
-
 # 三组信号的键名（调试输出用）
 GROUP_TITLE_SINGER = "A 标题歌手位"
 GROUP_TITLE_MUSIC = "B 标题音乐词"
-GROUP_TAG_STARDUST = "C 标签星尘系"
-ALL_GROUPS = (GROUP_TITLE_SINGER, GROUP_TITLE_MUSIC, GROUP_TAG_STARDUST)
-REQUIRED_GROUPS = 2  # 三组里至少命中两组
+GROUP_TAG_SINGER = "C 标签明确歌姬"
+GROUP_TAG_STARDUST = GROUP_TAG_SINGER  # 兼容旧名
+ALL_GROUPS = (GROUP_TITLE_SINGER, GROUP_TITLE_MUSIC, GROUP_TAG_SINGER)
+REQUIRED_GROUPS = 2  # 音乐分区三组里至少命中两组；非音乐分区要求三组全中
+
+# B 站音乐相关分区。typename 命中关键词也按音乐分区处理。
+_MUSIC_TYPE_IDS = {3, 28, 29, 30, 31, 59, 193}
+_MUSIC_TYPE_RE = re.compile(r"vocaloid|utau|音乐|mv|翻唱|演奏|电音|乐评", re.IGNORECASE)
+# 非音乐分区（日常/手书/游戏等）的补充门槛：标签里必须有音乐或 Vocaloid 语境，
+# 否则「赤羽」「永夜」「苍穹」等常用词的同名视频容易三组全中而误入。
+_MUSIC_CONTEXT_TAG_RE = re.compile(
+    r"vocaloid|synth\s*v|synthesizers?\s*v|utau|\bsv\d*\b|virtual\s*singer|"
+    r"虚拟歌手|虚拟歌姬|五维介质|平行四界|vsinger|术力口|中术|中v|"
+    r"原创音乐|原创歌曲|翻唱|cover|歌曲|音乐",
+    re.IGNORECASE,
+)
 
 
 def split_tags(raw_tags):
@@ -126,43 +195,74 @@ def split_tags(raw_tags):
     return [part.strip() for part in parts if part and part.strip()]
 
 
-def is_stardust_tag(tag: str) -> bool:
-    """单个标签是否属于星尘系（星尘 / 星尘Infinity / 星尘v4 / SynthV / SV / Synthesizer V）。"""
+def is_singer_tag(tag: str, singer: str = DEFAULT_SINGER) -> bool:
+    """单个标签是否明确包含目标歌姬名（星尘 / 星尘Infinity / 诗岸 / 诗岸AI 等）。"""
     text = (tag or "").strip()
     if not text:
         return False
-    # 星尘 覆盖了 星尘 / 星尘Infinity / 星尘v4 / 星尘·洛天依 等所有写法
-    if "星尘" in text:
+    return resolve_singer(singer).lower() in text.lower()
+
+
+# 兼容旧调用名（默认仍按星尘）
+is_stardust_tag = is_singer_tag
+
+
+def match_singer_tags(raw_tags, singer: str = DEFAULT_SINGER):
+    """返回命中的目标歌姬标签列表（调试输出用）。"""
+    target = resolve_singer(singer).lower()
+    return [tag for tag in split_tags(raw_tags) if target in tag.lower()]
+
+
+# 兼容旧调用名（默认仍按星尘）
+match_stardust_tags = match_singer_tags
+
+
+def is_music_partition(typename="", typeid=None):
+    """是否属于音乐相关分区（VOCALOID·UTAU / MV / 收录音乐等）。"""
+    name = str(typename or "")
+    if name and _MUSIC_TYPE_RE.search(name):
         return True
-    lowered = text.lower()
-    if lowered in _ABBR_TAGS:
-        return True
-    return bool(_RE_ENGINE_TAG.search(text))
+    try:
+        return int(typeid) in _MUSIC_TYPE_IDS
+    except (TypeError, ValueError):
+        return False
 
 
-def match_stardust_tags(raw_tags):
-    """返回命中的标签列表（调试输出用）。"""
-    return [tag for tag in split_tags(raw_tags) if is_stardust_tag(tag)]
+def has_music_context_tag(raw_tags):
+    """标签里是否至少有一个音乐 / Vocaloid 语境词。"""
+    return any(_MUSIC_CONTEXT_TAG_RE.search(tag) for tag in split_tags(raw_tags))
 
 
-def classify_groups(title, raw_tags=""):
+def classify_groups(title, raw_tags="", singer: str = DEFAULT_SINGER):
     """算出标题/标签命中了哪几组信号，返回 (命中组列表, 命中的标签列表)。"""
+    singer = resolve_singer(singer)
     text = title or ""
     hits = []
-    if _RE_SINGER_POSITION.search(text):
+    if singer_position_re(singer).search(text):
         hits.append(GROUP_TITLE_SINGER)
     if _RE_MUSIC_WORDS.search(text):
         hits.append(GROUP_TITLE_MUSIC)
-    matched_tags = match_stardust_tags(raw_tags)
+    matched_tags = match_singer_tags(raw_tags, singer)
     if matched_tags:
-        hits.append(GROUP_TAG_STARDUST)
+        hits.append(GROUP_TAG_SINGER)
     return hits, matched_tags
 
 
-def is_stardust_related(title, raw_tags="") -> bool:
-    """标题 + 标签是否与虚拟歌手"星尘"相关（三组信号命中两组）。"""
-    hits, _ = classify_groups(title, raw_tags)
-    return len(hits) >= REQUIRED_GROUPS
+def is_singer_related(title, raw_tags="", typename="", typeid=None,
+                      singer: str = DEFAULT_SINGER) -> bool:
+    """标题 + 标签是否与目标歌姬相关（音乐分区两组，非音乐分区三组）。"""
+    music_partition = is_music_partition(typename, typeid)
+    if not music_partition and not has_music_context_tag(raw_tags):
+        return False
+    hits, _ = classify_groups(title, raw_tags, singer)
+    required = REQUIRED_GROUPS if music_partition else 3
+    return len(hits) >= required
+
+
+def is_stardust_related(title, raw_tags="", typename="", typeid=None,
+                        singer: str = DEFAULT_SINGER) -> bool:
+    """兼容旧调用名：默认按星尘过滤。"""
+    return is_singer_related(title, raw_tags, typename, typeid, singer)
 
 
 def build_exclude_regex(pattern):
@@ -176,16 +276,25 @@ def build_exclude_regex(pattern):
         sys.exit(1)
 
 
-def should_keep_title(title, raw_tags="", exclude_re=None):
-    """综合判定是否保留：先看三组信号，再看用户额外排除。返回 (keep, 原因)。"""
-    hits, matched_tags = classify_groups(title, raw_tags)
-    if len(hits) < REQUIRED_GROUPS:
+def should_keep_title(title, raw_tags="", exclude_re=None, typename="", typeid=None,
+                      singer: str = DEFAULT_SINGER):
+    """综合判定是否保留：先看目标歌姬三组信号，再看用户额外排除。返回 (keep, 原因)。"""
+    music_partition = is_music_partition(typename, typeid)
+    required = REQUIRED_GROUPS if music_partition else 3
+    hits, matched_tags = classify_groups(title, raw_tags, singer)
+    if not music_partition and not has_music_context_tag(raw_tags):
+        return False, "非音乐分区且标签无音乐/VOCALOID语境"
+    if len(hits) < required:
         if not hits:
             return False, "0/3 组"
+        if not music_partition:
+            return False, f"{len(hits)}/3 组（{' + '.join(hits)}；非音乐分区需 3/3）"
         return False, f"{len(hits)}/3 组（{' + '.join(hits)}）"
     if exclude_re and exclude_re.search(title or ""):
         return False, "命中 --exclude-regex"
     detail = f" {len(hits)}/3 组（{' + '.join(hits)}）"
+    if not music_partition:
+        detail += " 非音乐分区"
     if matched_tags:
         detail += f" 标签：{'/'.join(matched_tags)}"
     return True, detail.strip()
@@ -336,13 +445,16 @@ def fetch_video_detail(bvid, max_retries=3, delay=0.34):
 
     raise RuntimeError(f"{bvid}: 所有重试均失败") from last_exception
 def discover_by_search(keyword, limit, delay=0.34,
-                       apply_filter=True, exclude_re=None, debug_filter=False):
+                       apply_filter=True, exclude_re=None, debug_filter=False,
+                       singer=DEFAULT_SINGER):
     """按关键词搜索候选 bvid。
 
-    apply_filter=True 时对搜索结果做"星尘相关性"过滤（零额外请求，
-    直接用搜索接口自带的 title / tag 字段，标题先 strip_html 再匹配）。
-    三组信号（标题歌手位 / 标题音乐词 / 标签星尘系）命中两组才保留。
+    apply_filter=True 时对搜索结果做"目标歌姬相关性"过滤（零额外请求，
+    直接用搜索接口自带的 title / tag / typename / typeid 字段，标题先
+    strip_html 再匹配）。音乐分区三组信号命中两组即保留；非音乐分区要求
+    标题歌手位、标题音乐词、标签明确目标歌姬三组全中，且标签带音乐语境。
     """
+    singer = resolve_singer(singer)
     img_key, sub_key = get_wbi_keys()
     bvids = []
     page = 1
@@ -372,10 +484,16 @@ def discover_by_search(keyword, limit, delay=0.34,
             if apply_filter:
                 raw_title = strip_html(item.get("title") or "")
                 raw_tags = item.get("tag") or item.get("tags") or ""
-                keep, reason = should_keep_title(raw_title, raw_tags, exclude_re)
+                keep, reason = should_keep_title(
+                    raw_title, raw_tags, exclude_re,
+                    typename=item.get("typename") or "",
+                    typeid=item.get("typeid"),
+                    singer=singer,
+                )
                 if debug_filter:
                     mark = "✅" if keep else "❌"
-                    print(f"  {mark} [{reason}] {raw_title[:60]}")
+                    part = item.get("typename") or "未知分区"
+                    print(f"  {mark} [{reason} | {part}] {raw_title[:60]}")
                 if not keep:
                     filtered_out.append(raw_title)
                     continue
@@ -387,7 +505,7 @@ def discover_by_search(keyword, limit, delay=0.34,
             break
 
     if apply_filter:
-        print(f"🧹 星尘相关性过滤：候选 {total_raw} 个 → 保留 {len(bvids[:limit])} 个 → 排除 {len(filtered_out)} 个")
+        print(f"🧹 目标歌姬「{singer}」相关性过滤：候选 {total_raw} 个 → 保留 {len(bvids[:limit])} 个 → 排除 {len(filtered_out)} 个")
         if debug_filter:
             for title in filtered_out[:20]:
                 print(f"  · 排除：{title[:60]}")
@@ -488,9 +606,30 @@ class SiteClient:
         return {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
 
     def list_songs(self):
-        r = requests.get(f"{self.base_url}/api/songs", timeout=15)
-        r.raise_for_status()
-        return r.json()
+        """管理员接口分页拉全部歌曲（含隐藏/标记，排除已删除），避免漏判已存在。"""
+        if not self.token:
+            self.login()
+        songs = []
+        limit = 1000
+        offset = 0
+        while True:
+            r = requests.get(
+                f"{self.base_url}/api/admin/songs",
+                params={"limit": limit, "offset": offset},
+                headers=self._headers(),
+                timeout=30,
+            )
+            r.raise_for_status()
+            batch = r.json()
+            if not isinstance(batch, list):
+                raise RuntimeError(f"歌曲列表接口返回异常: {batch}")
+            if not batch:
+                break
+            songs.extend(batch)
+            if len(batch) < limit:
+                break
+            offset += limit
+        return songs
 
     def create_song(self, payload):
         r = requests.post(f"{self.base_url}/api/admin/songs", json=payload, headers=self._headers(), timeout=30)
@@ -566,7 +705,7 @@ def filter_candidates(todo_bvids, args):
 
     # 打印表格
     print("\n" + "=" * 80)
-    print("候选视频列表（请检查是否均为星尘相关，排除无关项）")
+    print("候选视频列表（请检查是否均为目标歌姬相关，排除无关项）")
     print("-" * 80)
     print(f"{'序号':<6} {'BVID':<14} {'标题':<42} {'UP主':<16} {'时长'}")
     print("-" * 80)
@@ -625,16 +764,20 @@ def cmd_add(args):
     # ===== 新增：编译 --exclude-regex =====
     exclude_re = build_exclude_regex(args.exclude_regex)
 
+    if not args.search and args.singer != DEFAULT_SINGER:
+        print("ℹ️ --singer/--strategy 只影响 --search 的相关性过滤；当前来源不启用过滤。")
+
     if args.bvid:
         bvids = args.bvid
     elif args.search:
-        print(f"🔍 搜索「{args.search}」...")
-        # ===== 新增：搜索阶段做星尘相关性过滤 =====
+        print(f"🔍 搜索「{args.search}」（目标歌姬：{args.singer}）...")
+        # ===== 搜索阶段做目标歌姬相关性过滤 =====
         bvids = discover_by_search(
             args.search, args.limit, delay=args.delay,
             apply_filter=not args.no_regex_filter,
             exclude_re=exclude_re,
             debug_filter=args.debug_filter,
+            singer=args.singer,
         )
     elif args.uid:
         print(f"🔍 拉取 UID {args.uid} 的投稿列表...")
@@ -867,8 +1010,14 @@ def main():
     p_add.add_argument("--batch", type=int, default=30, help="每批提交的歌曲数量（默认 30）")
     p_add.add_argument("--yes", action="store_true", help="跳过确认提示，直接提交")
     p_add.add_argument("--skip-filter", action="store_true", help="跳过交互式筛选（适用于收藏夹等纯净数据源）")
-    # ===== 新增：搜索过滤参数 =====
-    p_add.add_argument("--no-regex-filter", action="store_true", help="关闭搜索结果的星尘相关性正则过滤")
+    # ===== 搜索过滤参数 =====
+    p_add.add_argument(
+        "--singer", "--strategy", dest="singer", type=singer_arg, default=DEFAULT_SINGER,
+        metavar="歌姬",
+        help="目标歌姬 / 过滤策略（默认 星尘）；支持 星尘、诗岸、赤羽、海伊、永夜、苍穹、牧心，"
+             "也可用 stardust/shian/chiyu/haiyi/yongye/cangqiong/muxin 或直接传其他关键词",
+    )
+    p_add.add_argument("--no-regex-filter", action="store_true", help="关闭搜索结果的目标歌姬相关性正则过滤")
     p_add.add_argument("--exclude-regex", metavar="PATTERN", default=None, help="额外排除的标题正则（仅 --search 生效）")
     p_add.add_argument("--debug-filter", action="store_true", help="打印每个候选的命中/未命中原因")
     p_add.set_defaults(func=cmd_add)
