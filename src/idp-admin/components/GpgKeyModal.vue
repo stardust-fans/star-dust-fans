@@ -33,7 +33,7 @@
               :disabled="saving"
             ></textarea>
             <small>
-              在本地运行 <code>gpg --armor --export &lt;keyid&gt;</code> 导出公钥。只提交公钥，切勿粘贴私钥。
+              在本地运行 <code>gpg --armor --export &lt;keyid&gt;</code> 导出公钥。只提交公钥，切勿粘贴私钥；登录时要求使用该公钥的主密钥签名。
             </small>
           </label>
 

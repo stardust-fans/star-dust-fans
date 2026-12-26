@@ -252,7 +252,7 @@
           </section>
 
           <footer class="idp-footnote">
-            <p><i class="fas fa-shield-halved"></i> IdP 面板使用管理员 GPG 公钥挑战登录；登录会话仅保存在 HttpOnly Cookie 中，不在浏览器存储共享密钥。</p>
+            <p><i class="fas fa-shield-halved"></i> IdP 面板使用管理员 GPG 主密钥签名挑战登录；服务器只接受主密钥签名，登录会话仅保存在 HttpOnly Cookie 中，不在浏览器存储共享密钥。</p>
             <p>下游应用登录流程：OIDC Authorization Code + PKCE（S256）。Client Secret 只会创建或轮换时显示一次。</p>
           </footer>
         </template>

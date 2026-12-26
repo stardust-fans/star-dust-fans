@@ -52,11 +52,11 @@ async function readKeyInfo(armoredKey) {
     };
 }
 
-async function decryptChallenge(ciphertext, privateKeyArmored) {
+async function signChallenge(challengeText, privateKeyArmored, { primary = true } = {}) {
     const privateKey = await openpgp.readPrivateKey({ armoredKey: privateKeyArmored });
-    const message = await openpgp.readMessage({ armoredMessage: ciphertext });
-    const decrypted = await openpgp.decrypt({ message, decryptionKeys: privateKey });
-    return decrypted.data;
+    if (primary) privateKey.subkeys = [];
+    const message = await openpgp.createCleartextMessage({ text: challengeText });
+    return await openpgp.sign({ message, signingKeys: privateKey });
 }
 
 function requestChallenge(username) {
@@ -67,11 +67,11 @@ function requestChallenge(username) {
     });
 }
 
-function verifyChallenge(challengeId, plaintext) {
+function verifyChallenge(challengeId, signature) {
     return req('/api/idp-admin/auth/verify', {
         method: 'POST',
         headers: jsonHeaders(),
-        body: JSON.stringify({ challenge_id: challengeId, plaintext }),
+        body: JSON.stringify({ challenge_id: challengeId, signature }),
     });
 }
 
@@ -79,13 +79,13 @@ async function loginAs(username, privateKeyArmored) {
     const challengeResponse = await requestChallenge(username);
     expect(challengeResponse.status).toBe(200);
     const challenge = await challengeResponse.json();
-    const plaintext = await decryptChallenge(challenge.ciphertext, privateKeyArmored);
-    const verifyResponse = await verifyChallenge(challenge.challenge_id, plaintext);
+    const signature = await signChallenge(challenge.challenge_text, privateKeyArmored);
+    const verifyResponse = await verifyChallenge(challenge.challenge_id, signature);
     expect(verifyResponse.status).toBe(200);
     return {
         cookie: sessionCookie(verifyResponse),
         challenge,
-        plaintext,
+        signature,
     };
 }
 
@@ -131,7 +131,7 @@ async function tokenRequest(clientId, clientSecret) {
     });
 }
 
-describe('IdP 管理面板 GPG 登录', () => {
+describe('IdP 管理面板 GPG 主密钥登录', () => {
     beforeAll(async () => {
         env.TOKEN_SECRET = 'idp-admin-test-session-secret';
         env.OIDC_ISSUER = 'http://localhost';
@@ -154,6 +154,7 @@ describe('IdP 管理面板 GPG 登录', () => {
             type: 'ecc',
             curve: 'curve25519',
             userIDs: [{ name: 'IdP Admin', email: 'idp-admin@example.com' }],
+            subkeys: [{ sign: true, type: 'ecc', curve: 'ed25519' }],
             format: 'armored',
         });
         adminPrivateKey = adminKeys.privateKey;
@@ -164,6 +165,7 @@ describe('IdP 管理面板 GPG 登录', () => {
             type: 'ecc',
             curve: 'curve25519',
             userIDs: [{ name: 'IdP Other', email: 'idp-other@example.com' }],
+            subkeys: [{ sign: true, type: 'ecc', curve: 'ed25519' }],
             format: 'armored',
         });
         otherPrivateKey = otherKeys.privateKey;
@@ -208,22 +210,25 @@ describe('IdP 管理面板 GPG 登录', () => {
         expect(invalidCookie.status).toBe(401);
     });
 
-    it('通过 GPG 挑战登录并建立 HttpOnly 会话', async () => {
+    it('通过 GPG 主密钥签名登录并建立 HttpOnly 会话', async () => {
         const challengeResponse = await requestChallenge(TEST_ADMIN_USERNAME);
         expect(challengeResponse.status).toBe(200);
         expect(challengeResponse.headers.get('Cache-Control')).toContain('no-store');
         const challenge = await challengeResponse.json();
         expect(challenge.challenge_id).toBeTruthy();
-        expect(challenge.ciphertext).toContain('-----BEGIN PGP MESSAGE-----');
+        expect(challenge.challenge_text).toMatch(/^stardust-idp-login:/);
+        expect(challenge.primary_key_id).toBe(adminKeyInfo.fingerprint.slice(-16));
+        expect(challenge.ciphertext).toBeUndefined();
 
         const row = await env.DB.prepare('SELECT challenge_hash FROM idp_admin_challenges WHERE id = ?')
             .bind(challenge.challenge_id).first();
         expect(row.challenge_hash).toBeTruthy();
+        expect(row.challenge_hash).not.toBe(challenge.challenge_text);
 
-        const plaintext = await decryptChallenge(challenge.ciphertext, adminPrivateKey);
-        expect(row.challenge_hash).not.toBe(plaintext);
+        const signature = await signChallenge(challenge.challenge_text, adminPrivateKey);
+        expect(signature).toContain('-----BEGIN PGP SIGNED MESSAGE-----');
 
-        const verifyResponse = await verifyChallenge(challenge.challenge_id, plaintext);
+        const verifyResponse = await verifyChallenge(challenge.challenge_id, signature);
         expect(verifyResponse.status).toBe(200);
         const setCookie = verifyResponse.headers.get('Set-Cookie') || '';
         expect(setCookie).toContain('idpAdminSession=');
@@ -240,30 +245,43 @@ describe('IdP 管理面板 GPG 登录', () => {
         expect(listed.status).toBe(200);
         expect((await listed.json()).viewer).toMatchObject({ username: TEST_ADMIN_USERNAME });
 
-        const replay = await verifyChallenge(challenge.challenge_id, plaintext);
+        const replay = await verifyChallenge(challenge.challenge_id, signature);
         expect(replay.status).toBe(400);
     });
 
-    it('错误解密结果不会登录，挑战过期和未绑定 GPG 的管理员会被拒绝', async () => {
+    it('签名内容不匹配不会登录，挑战过期和未绑定 GPG 的管理员会被拒绝', async () => {
         const challengeResponse = await requestChallenge(TEST_ADMIN_USERNAME);
         const challenge = await challengeResponse.json();
-        const plaintext = await decryptChallenge(challenge.ciphertext, adminPrivateKey);
 
-        const wrong = await verifyChallenge(challenge.challenge_id, 'wrong-plaintext');
+        const wrongSignature = await signChallenge(`${challenge.challenge_text}-wrong`, adminPrivateKey);
+        const wrong = await verifyChallenge(challenge.challenge_id, wrongSignature);
         expect(wrong.status).toBe(401);
         expect(sessionCookie(wrong)).toBe('');
 
-        const correct = await verifyChallenge(challenge.challenge_id, plaintext);
+        const signature = await signChallenge(challenge.challenge_text, adminPrivateKey);
+        const correct = await verifyChallenge(challenge.challenge_id, signature);
         expect(correct.status).toBe(200);
 
         const expiredChallenge = await (await requestChallenge(TEST_ADMIN_USERNAME)).json();
-        const expiredPlaintext = await decryptChallenge(expiredChallenge.ciphertext, adminPrivateKey);
+        const expiredSignature = await signChallenge(expiredChallenge.challenge_text, adminPrivateKey);
         await env.DB.prepare('UPDATE idp_admin_challenges SET expires_at = 1 WHERE id = ?')
             .bind(expiredChallenge.challenge_id).run();
-        expect((await verifyChallenge(expiredChallenge.challenge_id, expiredPlaintext)).status).toBe(400);
+        expect((await verifyChallenge(expiredChallenge.challenge_id, expiredSignature)).status).toBe(400);
 
         expect((await requestChallenge('missing-admin')).status).toBe(400);
         expect((await requestChallenge(OTHER_ADMIN_USERNAME)).status).toBe(400);
+    });
+
+    it('只接受主密钥签名，子密钥签名会被拒绝', async () => {
+        const challenge = await (await requestChallenge(TEST_ADMIN_USERNAME)).json();
+        const subkeySignature = await signChallenge(challenge.challenge_text, adminPrivateKey, { primary: false });
+        const rejected = await verifyChallenge(challenge.challenge_id, subkeySignature);
+        expect(rejected.status).toBe(401);
+        expect((await rejected.json()).error).toContain('不能使用子密钥');
+        expect(sessionCookie(rejected)).toBe('');
+
+        const primarySignature = await signChallenge(challenge.challenge_text, adminPrivateKey);
+        expect((await verifyChallenge(challenge.challenge_id, primarySignature)).status).toBe(200);
     });
 
     it('退出登录会撤销会话并清除 Cookie', async () => {
