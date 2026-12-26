@@ -5,7 +5,7 @@
         <span class="idp-kicker">TRUSTED ADMINISTRATORS</span>
         <h1>管理员 GPG</h1>
         <p>
-          GPG 公钥绑定到现有站点管理员账号。只有绑定了 GPG 公钥的管理员才能登录 IdP 面板；站点后台的密码登录不受影响。
+          GPG 公钥绑定到现有站点管理员账号。管理员登录时需使用对应主密钥对随机挑战签名；只有绑定了 GPG 公钥的管理员才能登录 IdP 面板，站点后台的密码登录不受影响。
         </p>
       </div>
       <div class="idp-hero-actions">
@@ -87,6 +87,10 @@
 
           <div v-if="admin.has_gpg" class="idp-gpg-info">
             <div class="idp-gpg-field">
+              <span>主密钥 ID</span>
+              <code>{{ primaryKeyId(admin.gpg_key_fingerprint) || '—' }}</code>
+            </div>
+            <div class="idp-gpg-field">
               <span>指纹</span>
               <code>{{ admin.gpg_key_fingerprint || '—' }}</code>
             </div>
@@ -162,6 +166,10 @@ async function loadAdmins() {
   } finally {
     loading.value = false;
   }
+}
+
+function primaryKeyId(fingerprint) {
+  return String(fingerprint || '').replace(/\s+/g, '').toUpperCase().slice(-16);
 }
 
 function cannotRemove(admin) {

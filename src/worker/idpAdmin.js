@@ -424,18 +424,9 @@ async function parseGpgPublicKey(armoredKey) {
         if (await isGpgKeyExpired(key)) {
             throw new IdpAdminError('该 GPG 公钥已过期', 400);
         }
-        const encryptionKey = await key.getEncryptionKey();
-        if (typeof encryptionKey.isRevoked === 'function' && (await encryptionKey.isRevoked())) {
-            throw new IdpAdminError('该 GPG 公钥的加密子密钥已吊销', 400);
-        }
-        if (await isGpgKeyExpired(encryptionKey)) {
-            throw new IdpAdminError('该 GPG 公钥的加密子密钥已过期', 400);
-        }
-        const testMessage = await openpgp.createMessage({ text: 'stardust-gpg-key-check' });
-        await openpgp.encrypt({ message: testMessage, encryptionKeys: key });
     } catch (error) {
         if (error instanceof IdpAdminError) throw error;
-        throw new IdpAdminError('该 GPG 公钥没有可用的加密子密钥', 400);
+        throw new IdpAdminError('无法校验 GPG 公钥', 400);
     }
 
     const uid = (key.getUserIDs()[0] || key.getFingerprint()).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 500);
@@ -447,15 +438,68 @@ async function parseGpgPublicKey(armoredKey) {
     };
 }
 
-async function encryptGpgChallenge(armoredKey, challenge) {
-    try {
-        const publicKey = await openpgp.readKey({ armoredKey });
-        const message = await openpgp.createMessage({ text: challenge });
-        return await openpgp.encrypt({ message, encryptionKeys: publicKey });
-    } catch (error) {
-        console.error('❌ IdP GPG 挑战加密失败:', error.message);
-        throw new IdpAdminError('无法生成 GPG 登录挑战', 500);
+function primaryKeyIdFromFingerprint(fingerprint) {
+    return String(fingerprint || '').replace(/\s+/g, '').toUpperCase().slice(-16);
+}
+
+async function verifyPrimaryGpgSignature(armoredPublicKey, armoredSignature) {
+    if (!armoredSignature.includes('-----BEGIN PGP SIGNED MESSAGE-----')
+        || !armoredSignature.includes('-----BEGIN PGP SIGNATURE-----')) {
+        throw new IdpAdminError('请粘贴 gpg --clearsign 生成的完整签名块', 400);
     }
+
+    let publicKey;
+    let cleartextMessage;
+    try {
+        publicKey = await openpgp.readKey({ armoredKey: armoredPublicKey });
+        cleartextMessage = await openpgp.readCleartextMessage({ cleartextMessage: armoredSignature });
+    } catch {
+        throw new IdpAdminError('无法解析 GPG 签名，请确认使用 gpg --clearsign 生成', 400);
+    }
+
+    const primaryKeyId = primaryKeyIdFromFingerprint(publicKey.getFingerprint());
+    if (!primaryKeyId) throw new IdpAdminError('管理员 GPG 公钥无效', 500);
+
+    let verificationResult;
+    try {
+        verificationResult = await openpgp.verify({
+            message: cleartextMessage,
+            verificationKeys: publicKey,
+        });
+    } catch {
+        throw new IdpAdminError('GPG 签名验证失败', 401);
+    }
+
+    let primaryVerified = false;
+    let subkeyVerified = false;
+    for (const signature of verificationResult.signatures || []) {
+        let verified = false;
+        try {
+            await signature.verified;
+            verified = true;
+        } catch {
+            // 签名无效时继续检查其它签名
+        }
+        if (!verified) continue;
+        const signerKeyId = signature.keyID.toHex().toUpperCase();
+        if (signerKeyId === primaryKeyId) {
+            primaryVerified = true;
+        } else if (publicKey.getKeyIDs().some((id) => id.toHex().toUpperCase() === signerKeyId)) {
+            subkeyVerified = true;
+        }
+    }
+
+    if (!primaryVerified) {
+        if (subkeyVerified) {
+            throw new IdpAdminError(`必须使用主密钥 ${primaryKeyId} 签名，不能使用子密钥`, 401);
+        }
+        throw new IdpAdminError('GPG 签名验证失败或签名密钥不属于该管理员', 401);
+    }
+
+    return {
+        primaryKeyId,
+        signedText: cleartextMessage.getText(),
+    };
 }
 
 function getSessionToken(request) {
@@ -534,14 +578,13 @@ async function cleanupAuth(env, now = nowSeconds()) {
 async function createGpgChallenge(env, admin) {
     const now = nowSeconds();
     const challengeId = randomToken();
-    const challenge = randomToken();
-    const ciphertext = await encryptGpgChallenge(admin.gpg_public_key, challenge);
+    const challengeText = `stardust-idp-login:${randomToken()}`;
     const expiresAt = now + GPG_CHALLENGE_TTL_SECONDS;
     await cleanupAuth(env, now);
     await env.DB.prepare(
         'INSERT INTO idp_admin_challenges (id, admin_id, challenge_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).bind(challengeId, admin.id, await sha256Base64Url(challenge), expiresAt, now).run();
-    return { challengeId, ciphertext, expiresAt };
+    ).bind(challengeId, admin.id, await sha256Base64Url(challengeText), expiresAt, now).run();
+    return { challengeId, challengeText, expiresAt };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -572,7 +615,7 @@ async function getAdminById(env, adminId) {
 
 async function getAdminByUsername(env, username) {
     return await env.DB.prepare(
-        'SELECT id, username, role, gpg_public_key FROM admins WHERE username = ?'
+        'SELECT id, username, role, gpg_public_key, gpg_key_fingerprint FROM admins WHERE username = ?'
     ).bind(username).first();
 }
 
@@ -669,10 +712,16 @@ export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent }
             if (!admin || !admin.gpg_public_key) {
                 throw new IdpAdminError('管理员不存在或尚未绑定 GPG 公钥', 400);
             }
+            let primaryKeyId = primaryKeyIdFromFingerprint(admin.gpg_key_fingerprint);
+            if (!primaryKeyId) {
+                const storedKey = await openpgp.readKey({ armoredKey: admin.gpg_public_key });
+                primaryKeyId = storedKey.getKeyIDs()[0].toHex().toUpperCase();
+            }
             const challenge = await createGpgChallenge(env, admin);
             return jsonResponse({
                 challenge_id: challenge.challengeId,
-                ciphertext: challenge.ciphertext,
+                challenge_text: challenge.challengeText,
+                primary_key_id: primaryKeyId,
                 expires_at: challenge.expiresAt,
             });
         }
@@ -681,34 +730,37 @@ export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent }
             if (request.method !== 'POST') return jsonResponse({ error: '不支持的请求方法' }, 405);
             const body = await readJsonBody(request);
             const challengeId = typeof body.challenge_id === 'string' ? body.challenge_id.trim() : '';
-            const plaintext = typeof body.plaintext === 'string' ? body.plaintext.trim() : '';
-            if (!challengeId || !plaintext || challengeId.length > 200 || plaintext.length > 1000) {
-                throw new IdpAdminError('挑战或解密结果格式不正确', 400);
+            const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
+            if (!challengeId || !signature || challengeId.length > 200 || signature.length > 32 * 1024) {
+                throw new IdpAdminError('挑战或签名格式不正确', 400);
             }
             const now = nowSeconds();
             const row = await env.DB.prepare(`
                 SELECT c.id, c.admin_id, c.challenge_hash, c.expires_at, c.consumed_at,
-                       a.id AS admin_row_id, a.username, a.role
+                       a.username, a.role, a.gpg_public_key
                 FROM idp_admin_challenges c
                 JOIN admins a ON a.id = c.admin_id
                 WHERE c.id = ? AND a.gpg_public_key IS NOT NULL AND a.gpg_public_key <> ''
             `).bind(challengeId).first();
             if (!row || row.consumed_at || row.expires_at <= now) {
-                throw new IdpAdminError('挑战已过期或无效，请重新获取密文', 400);
+                throw new IdpAdminError('签名挑战已过期或无效，请重新获取挑战', 400);
             }
-            const challengeHash = await sha256Base64Url(plaintext);
-            if (!(await timingSafeTextEqual(challengeHash, row.challenge_hash))) {
-                throw new IdpAdminError('解密结果不正确，请检查是否完整复制明文', 401);
+
+            const verification = await verifyPrimaryGpgSignature(row.gpg_public_key, signature);
+            const signedHash = await sha256Base64Url(verification.signedText.trim());
+            if (!(await timingSafeTextEqual(signedHash, row.challenge_hash))) {
+                throw new IdpAdminError('签名内容与本次挑战不匹配', 401);
             }
+
             const consumed = await env.DB.prepare(
                 'UPDATE idp_admin_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?'
             ).bind(now, challengeId, now).run();
             if (consumed.meta?.changes !== 1) {
-                throw new IdpAdminError('挑战已过期或无效，请重新获取密文', 400);
+                throw new IdpAdminError('签名挑战已过期或无效，请重新获取挑战', 400);
             }
             const session = await createAdminSession(env, row.admin_id);
             const admin = { id: row.admin_id, username: row.username, role: row.role };
-            auditMutation(env, ctx, logAuditEvent, request, 'login_success', admin, null, null, { method: 'gpg' });
+            auditMutation(env, ctx, logAuditEvent, request, 'login_success', admin, null, null, { method: 'gpg-primary-sign' });
             return jsonResponse({ success: true, admin: adminProfile(admin), expires_at: session.expiresAt }, 200, {
                 'Set-Cookie': sessionCookie(request, session.token),
             });
