@@ -187,6 +187,42 @@ code {
   gap: 14px;
 }
 
+.idp-login-methods {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 20px;
+  padding: 4px;
+  border: 1px solid var(--idp-line);
+  border-radius: 8px;
+  background: rgba(7, 8, 18, 0.5);
+}
+
+.idp-login-method {
+  flex: 1;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--idp-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.idp-login-method:hover:not(:disabled) {
+  color: var(--idp-soft);
+}
+
+.idp-login-method.active {
+  background: rgba(153, 153, 255, 0.16);
+  color: #fff;
+}
+
+.idp-login-method:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .idp-login-back {
   display: inline-block;
   margin-top: 22px;
