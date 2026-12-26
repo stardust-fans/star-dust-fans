@@ -653,7 +653,7 @@ async function authenticateRegistrationToken(request, env) {
   if (typeof expected !== "string" || expected.length < 32 || !received || !(await timingSafeTextEqual(received, expected))) throw new OidcError("invalid_token", "A valid registration token is required", 401);
 }
 
-function validateRegistration(body, config, existing = null) {
+export function validateRegistration(body, config, existing = null) {
   const clientName = typeof body.client_name === "string" && body.client_name.trim() ? body.client_name.trim().slice(0, 200) : existing?.clientName || "Registered client";
   const redirectUris = body.redirect_uris === undefined && existing ? existing.redirectUris : Array.isArray(body.redirect_uris) ? body.redirect_uris.map(validateRedirectUri) : [];
   if (!redirectUris.length) throw new OidcError("invalid_client_metadata", "redirect_uris are required");
@@ -839,7 +839,7 @@ function htmlResponse(body, status = 200) { return new Response(`<!doctype html>
 
 function safeUserCode(value) { return typeof value === "string" && /^[A-Z0-9]{8}$/.test(value.toUpperCase()) ? value.toUpperCase() : ""; }
 
-function normalizeIssuer(value) {
+export function normalizeIssuer(value) {
   if (typeof value !== "string" || !value.trim()) throw new OidcError("server_error", "OIDC issuer is not configured", 503);
   let url;
   try { url = new URL(value); } catch { throw new OidcError("server_error", "OIDC issuer is invalid", 503); }

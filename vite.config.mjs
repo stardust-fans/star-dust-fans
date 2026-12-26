@@ -13,6 +13,7 @@ export default defineConfig({
                     input: {
                         main: resolve(import.meta.dirname, 'index.html'),
                         admin: resolve(import.meta.dirname, 'admin/index.html'),
+                        idpAdmin: resolve(import.meta.dirname, 'idp-admin/index.html'),
                     },
                 },
             },

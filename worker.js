@@ -17,6 +17,7 @@ import {
     SITE_HOSTS,
 } from "./src/shared/sites.js";
 import { handleLrcCatalogRequest, handleLrcAdminRequest } from "./src/worker/lrc.js";
+import { handleIdpAdminRequest } from "./src/worker/idpAdmin.js";
 
 // ===== 附件白名单 =====
 const ATTACHMENT_ALLOWED_EXT = new Set([
@@ -256,6 +257,11 @@ async function handleRequest(request, env, ctx) {
     // ===== 歌词目录：按全站黑名单动态隐藏（不改动上游 LRC / ZIP 下载）=====
     if (path === '/data/lrc/catalog.json') {
         return handleLrcCatalogRequest(request, env);
+    }
+
+    // ===== IdP 管理面板接口（独立密钥，不走站点管理员鉴权）=====
+    if (path.startsWith('/api/idp-admin/')) {
+        return handleIdpAdminRequest(request, env, ctx, { logAuditEvent });
     }
 
     // ===== 多站点：按域名解析当前是哪个子站 =====

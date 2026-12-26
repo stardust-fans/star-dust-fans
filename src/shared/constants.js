@@ -26,6 +26,7 @@ export const AUDIT_TARGET_TABLE_LABELS = {
   fanart: "同人作品",
   shop: "量贩商品",
   admins: "管理员账户",
+  oidc_dynamic_clients: "IdP 客户端",
 };
 
 // 播放量等级门槛：借鉴日本 VOCALOID 社区"殿堂入り/伝説入り"惯例
