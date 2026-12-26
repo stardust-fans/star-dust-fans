@@ -16,6 +16,8 @@ dist/
 static/data/lrc/
 static/data/.lrc-*/
 tool/.bili_cli_config.json
+__pycache__/
+tool/logs/
 
 # 星图星表二进制数据必须入库（全局 gitignore 忽略了 *.bin）
 !static/starmap-app/data/*.bin
