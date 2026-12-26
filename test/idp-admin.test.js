@@ -1,13 +1,25 @@
 import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
+import * as openpgp from 'openpgp';
 import worker from '../worker.js';
 
-const ADMIN_SECRET = 'idp-admin-test-secret-with-at-least-32-bytes';
+const LEGACY_ADMIN_SECRET = 'idp-admin-test-secret-with-at-least-32-bytes';
 const REDIRECT_URI = 'http://localhost:3000/callback';
 const POST_LOGOUT_URI = 'http://localhost:3000/logout';
 const STATIC_CLIENT_ID = 'env-client';
 const STATIC_CLIENT_SECRET = 'static-client-secret-with-at-least-32-bytes';
+const TEST_ADMIN_ID = 9200;
+const TEST_ADMIN_USERNAME = 'idp-gpg-admin';
+const OTHER_ADMIN_ID = 9201;
+const OTHER_ADMIN_USERNAME = 'idp-gpg-other';
+
+let adminPrivateKey;
+let adminPublicKey;
+let otherPrivateKey;
+let otherPublicKey;
+let adminKeyInfo;
+let otherKeyInfo;
 
 async function req(path, options = {}) {
     const request = new Request(`http://localhost${path}`, options);
@@ -17,11 +29,68 @@ async function req(path, options = {}) {
     return response;
 }
 
-function adminHeaders(secret = ADMIN_SECRET) {
+function jsonHeaders(cookie = '') {
     return {
-        Authorization: `Bearer ${secret}`,
         'Content-Type': 'application/json',
+        ...(cookie ? { Cookie: cookie } : {}),
     };
+}
+
+function sessionCookie(response) {
+    const setCookie = response.headers.get('Set-Cookie') || '';
+    const firstPart = setCookie.split(';')[0].trim();
+    return firstPart.startsWith('idpAdminSession=') && firstPart.length > 'idpAdminSession='.length
+        ? firstPart
+        : '';
+}
+
+async function readKeyInfo(armoredKey) {
+    const key = await openpgp.readKey({ armoredKey });
+    return {
+        fingerprint: key.getFingerprint().toUpperCase(),
+        uid: key.getUserIDs()[0] || '',
+    };
+}
+
+async function decryptChallenge(ciphertext, privateKeyArmored) {
+    const privateKey = await openpgp.readPrivateKey({ armoredKey: privateKeyArmored });
+    const message = await openpgp.readMessage({ armoredMessage: ciphertext });
+    const decrypted = await openpgp.decrypt({ message, decryptionKeys: privateKey });
+    return decrypted.data;
+}
+
+function requestChallenge(username) {
+    return req('/api/idp-admin/auth/challenge', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ username }),
+    });
+}
+
+function verifyChallenge(challengeId, plaintext) {
+    return req('/api/idp-admin/auth/verify', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ challenge_id: challengeId, plaintext }),
+    });
+}
+
+async function loginAs(username, privateKeyArmored) {
+    const challengeResponse = await requestChallenge(username);
+    expect(challengeResponse.status).toBe(200);
+    const challenge = await challengeResponse.json();
+    const plaintext = await decryptChallenge(challenge.ciphertext, privateKeyArmored);
+    const verifyResponse = await verifyChallenge(challenge.challenge_id, plaintext);
+    expect(verifyResponse.status).toBe(200);
+    return {
+        cookie: sessionCookie(verifyResponse),
+        challenge,
+        plaintext,
+    };
+}
+
+async function loginAdmin() {
+    return await loginAs(TEST_ADMIN_USERNAME, adminPrivateKey);
 }
 
 function clientPayload(overrides = {}) {
@@ -36,10 +105,10 @@ function clientPayload(overrides = {}) {
     };
 }
 
-async function createTestClient(overrides = {}) {
+async function createTestClient(cookie, overrides = {}) {
     const response = await req('/api/idp-admin/clients', {
         method: 'POST',
-        headers: adminHeaders(),
+        headers: jsonHeaders(cookie),
         body: JSON.stringify(clientPayload(overrides)),
     });
     expect(response.status).toBe(201);
@@ -62,7 +131,7 @@ async function tokenRequest(clientId, clientSecret) {
     });
 }
 
-describe('IdP 管理面板', () => {
+describe('IdP 管理面板 GPG 登录', () => {
     beforeAll(async () => {
         env.TOKEN_SECRET = 'idp-admin-test-session-secret';
         env.OIDC_ISSUER = 'http://localhost';
@@ -75,39 +144,148 @@ describe('IdP 管理面板', () => {
                 redirect_uris: [REDIRECT_URI],
             },
         ]);
+        env.IDP_ADMIN_SECRET = LEGACY_ADMIN_SECRET;
+
         const { privateKey } = await generateKeyPair('RS256', { modulusLength: 2048, extractable: true });
         const privateJwk = { ...(await exportJWK(privateKey)), alg: 'RS256', use: 'sig', kid: 'idp-admin-test-key' };
         env.OIDC_SIGNING_JWKS = JSON.stringify({ keys: [privateJwk] });
-        env.IDP_ADMIN_SECRET = ADMIN_SECRET;
+
+        const adminKeys = await openpgp.generateKey({
+            type: 'ecc',
+            curve: 'curve25519',
+            userIDs: [{ name: 'IdP Admin', email: 'idp-admin@example.com' }],
+            format: 'armored',
+        });
+        adminPrivateKey = adminKeys.privateKey;
+        adminPublicKey = adminKeys.publicKey;
+        adminKeyInfo = await readKeyInfo(adminPublicKey);
+
+        const otherKeys = await openpgp.generateKey({
+            type: 'ecc',
+            curve: 'curve25519',
+            userIDs: [{ name: 'IdP Other', email: 'idp-other@example.com' }],
+            format: 'armored',
+        });
+        otherPrivateKey = otherKeys.privateKey;
+        otherPublicKey = otherKeys.publicKey;
+        otherKeyInfo = await readKeyInfo(otherPublicKey);
     });
 
     beforeEach(async () => {
+        await env.DB.prepare('DELETE FROM idp_admin_sessions').run();
+        await env.DB.prepare('DELETE FROM idp_admin_challenges').run();
         await env.DB.prepare('DELETE FROM oidc_dynamic_clients').run();
+        await env.DB.prepare('DELETE FROM admins WHERE username IN (?, ?) OR id IN (?, ?)')
+            .bind(TEST_ADMIN_USERNAME, OTHER_ADMIN_USERNAME, TEST_ADMIN_ID, OTHER_ADMIN_ID)
+            .run();
+        await env.DB.prepare(
+            "INSERT INTO admins (id, username, password_hash, role, permissions, gpg_public_key, gpg_key_fingerprint, gpg_key_uid, gpg_key_updated_at) VALUES (?, ?, 'unused', 'super', NULL, ?, ?, ?, ?)"
+        ).bind(
+            TEST_ADMIN_ID,
+            TEST_ADMIN_USERNAME,
+            adminPublicKey,
+            adminKeyInfo.fingerprint,
+            adminKeyInfo.uid,
+            1700000000,
+        ).run();
+        await env.DB.prepare(
+            "INSERT INTO admins (id, username, password_hash, role, permissions) VALUES (?, ?, 'unused', 'admin', NULL)"
+        ).bind(OTHER_ADMIN_ID, OTHER_ADMIN_USERNAME).run();
     });
 
-    it('缺少或错误的访问密钥会被拒绝，未配置时返回 503', async () => {
-        const missing = await req('/api/idp-admin/clients');
-        expect(missing.status).toBe(401);
-        const wrong = await req('/api/idp-admin/clients', { headers: adminHeaders('wrong-secret') });
-        expect(wrong.status).toBe(401);
+    it('未登录、旧共享密钥和无效会话不能访问管理接口', async () => {
+        expect((await req('/api/idp-admin/clients')).status).toBe(401);
+        expect((await req('/api/idp-admin/admins')).status).toBe(401);
 
-        const previous = env.IDP_ADMIN_SECRET;
-        env.IDP_ADMIN_SECRET = 'too-short';
-        try {
-            const unconfigured = await req('/api/idp-admin/clients', { headers: adminHeaders('too-short') });
-            expect(unconfigured.status).toBe(503);
-        } finally {
-            env.IDP_ADMIN_SECRET = previous;
-        }
+        const legacy = await req('/api/idp-admin/clients', {
+            headers: { Authorization: `Bearer ${LEGACY_ADMIN_SECRET}` },
+        });
+        expect(legacy.status).toBe(401);
+
+        const invalidCookie = await req('/api/idp-admin/clients', {
+            headers: { Cookie: 'idpAdminSession=invalid' },
+        });
+        expect(invalidCookie.status).toBe(401);
+    });
+
+    it('通过 GPG 挑战登录并建立 HttpOnly 会话', async () => {
+        const challengeResponse = await requestChallenge(TEST_ADMIN_USERNAME);
+        expect(challengeResponse.status).toBe(200);
+        expect(challengeResponse.headers.get('Cache-Control')).toContain('no-store');
+        const challenge = await challengeResponse.json();
+        expect(challenge.challenge_id).toBeTruthy();
+        expect(challenge.ciphertext).toContain('-----BEGIN PGP MESSAGE-----');
+
+        const row = await env.DB.prepare('SELECT challenge_hash FROM idp_admin_challenges WHERE id = ?')
+            .bind(challenge.challenge_id).first();
+        expect(row.challenge_hash).toBeTruthy();
+
+        const plaintext = await decryptChallenge(challenge.ciphertext, adminPrivateKey);
+        expect(row.challenge_hash).not.toBe(plaintext);
+
+        const verifyResponse = await verifyChallenge(challenge.challenge_id, plaintext);
+        expect(verifyResponse.status).toBe(200);
+        const setCookie = verifyResponse.headers.get('Set-Cookie') || '';
+        expect(setCookie).toContain('idpAdminSession=');
+        expect(setCookie).toContain('HttpOnly');
+        expect(setCookie).toContain('SameSite=Strict');
+        expect(setCookie).toContain('Path=/api/idp-admin');
+        const verifyData = await verifyResponse.json();
+        expect(verifyData.admin).toMatchObject({ username: TEST_ADMIN_USERNAME, role: 'super' });
+
+        const cookie = sessionCookie(verifyResponse);
+        expect(cookie).toBeTruthy();
+
+        const listed = await req('/api/idp-admin/clients', { headers: { Cookie: cookie } });
+        expect(listed.status).toBe(200);
+        expect((await listed.json()).viewer).toMatchObject({ username: TEST_ADMIN_USERNAME });
+
+        const replay = await verifyChallenge(challenge.challenge_id, plaintext);
+        expect(replay.status).toBe(400);
+    });
+
+    it('错误解密结果不会登录，挑战过期和未绑定 GPG 的管理员会被拒绝', async () => {
+        const challengeResponse = await requestChallenge(TEST_ADMIN_USERNAME);
+        const challenge = await challengeResponse.json();
+        const plaintext = await decryptChallenge(challenge.ciphertext, adminPrivateKey);
+
+        const wrong = await verifyChallenge(challenge.challenge_id, 'wrong-plaintext');
+        expect(wrong.status).toBe(401);
+        expect(sessionCookie(wrong)).toBe('');
+
+        const correct = await verifyChallenge(challenge.challenge_id, plaintext);
+        expect(correct.status).toBe(200);
+
+        const expiredChallenge = await (await requestChallenge(TEST_ADMIN_USERNAME)).json();
+        const expiredPlaintext = await decryptChallenge(expiredChallenge.ciphertext, adminPrivateKey);
+        await env.DB.prepare('UPDATE idp_admin_challenges SET expires_at = 1 WHERE id = ?')
+            .bind(expiredChallenge.challenge_id).run();
+        expect((await verifyChallenge(expiredChallenge.challenge_id, expiredPlaintext)).status).toBe(400);
+
+        expect((await requestChallenge('missing-admin')).status).toBe(400);
+        expect((await requestChallenge(OTHER_ADMIN_USERNAME)).status).toBe(400);
+    });
+
+    it('退出登录会撤销会话并清除 Cookie', async () => {
+        const { cookie } = await loginAdmin();
+        const logout = await req('/api/idp-admin/auth/logout', {
+            method: 'POST',
+            headers: { Cookie: cookie },
+        });
+        expect(logout.status).toBe(200);
+        expect(logout.headers.get('Set-Cookie') || '').toContain('idpAdminSession=;');
+        expect((await req('/api/idp-admin/clients', { headers: { Cookie: cookie } })).status).toBe(401);
     });
 
     it('列出环境变量客户端，且不泄露客户端密钥', async () => {
-        const response = await req('/api/idp-admin/clients', { headers: adminHeaders() });
+        const { cookie } = await loginAdmin();
+        const response = await req('/api/idp-admin/clients', { headers: { Cookie: cookie } });
         expect(response.status).toBe(200);
         const text = await response.text();
         const data = JSON.parse(text);
         expect(data.issuer).toBe('http://localhost');
         expect(data.endpoints.discovery).toBe('http://localhost/.well-known/openid-configuration');
+        expect(data.viewer).toMatchObject({ username: TEST_ADMIN_USERNAME });
         const client = data.clients.find((item) => item.client_id === STATIC_CLIENT_ID);
         expect(client).toMatchObject({
             source: 'env',
@@ -119,7 +297,8 @@ describe('IdP 管理面板', () => {
     });
 
     it('可以在面板中新增客户端，并用它通过 OIDC 客户端认证', async () => {
-        const result = await createTestClient();
+        const { cookie } = await loginAdmin();
+        const result = await createTestClient(cookie);
         expect(result.client).toMatchObject({
             source: 'database',
             editable: true,
@@ -137,7 +316,7 @@ describe('IdP 管理面板', () => {
         expect(row.client_secret_hash).toBeTruthy();
         expect(row.client_secret_hash).not.toBe(result.client_secret);
 
-        const listed = await (await req('/api/idp-admin/clients', { headers: adminHeaders() })).json();
+        const listed = await (await req('/api/idp-admin/clients', { headers: { Cookie: cookie } })).json();
         expect(listed.clients.some((item) => item.client_id === result.client.client_id && item.source === 'database')).toBe(true);
 
         const tokenResponse = await tokenRequest(result.client.client_id, result.client_secret);
@@ -146,11 +325,12 @@ describe('IdP 管理面板', () => {
     });
 
     it('可以修改客户端信息，但不允许修改认证方式', async () => {
-        const result = await createTestClient();
+        const { cookie } = await loginAdmin();
+        const result = await createTestClient(cookie);
         const clientId = result.client.client_id;
         const updated = await req(`/api/idp-admin/clients/${encodeURIComponent(clientId)}`, {
             method: 'PUT',
-            headers: adminHeaders(),
+            headers: jsonHeaders(cookie),
             body: JSON.stringify({
                 client_name: 'Renamed app',
                 redirect_uris: ['http://localhost:3000/new-callback'],
@@ -169,26 +349,27 @@ describe('IdP 管理面板', () => {
 
         const changedMethod = await req(`/api/idp-admin/clients/${encodeURIComponent(clientId)}`, {
             method: 'PUT',
-            headers: adminHeaders(),
+            headers: jsonHeaders(cookie),
             body: JSON.stringify({ token_endpoint_auth_method: 'client_secret_post' }),
         });
         expect(changedMethod.status).toBe(400);
 
         const staticUpdate = await req(`/api/idp-admin/clients/${STATIC_CLIENT_ID}`, {
             method: 'PUT',
-            headers: adminHeaders(),
+            headers: jsonHeaders(cookie),
             body: JSON.stringify({ client_name: 'Nope' }),
         });
         expect(staticUpdate.status).toBe(403);
     });
 
     it('轮换密钥后旧密钥失效，新密钥可用', async () => {
-        const result = await createTestClient();
+        const { cookie } = await loginAdmin();
+        const result = await createTestClient(cookie);
         const clientId = result.client.client_id;
         const oldSecret = result.client_secret;
         const rotated = await req(`/api/idp-admin/clients/${encodeURIComponent(clientId)}/rotate-secret`, {
             method: 'POST',
-            headers: adminHeaders(),
+            headers: { Cookie: cookie },
         });
         expect(rotated.status).toBe(200);
         const rotatedData = await rotated.json();
@@ -200,11 +381,12 @@ describe('IdP 管理面板', () => {
     });
 
     it('删除客户端后无法再认证，并拒绝删除环境变量客户端', async () => {
-        const result = await createTestClient();
+        const { cookie } = await loginAdmin();
+        const result = await createTestClient(cookie);
         const clientId = result.client.client_id;
         const deleted = await req(`/api/idp-admin/clients/${encodeURIComponent(clientId)}`, {
             method: 'DELETE',
-            headers: adminHeaders(),
+            headers: { Cookie: cookie },
         });
         expect(deleted.status).toBe(200);
         expect(await env.DB.prepare('SELECT client_id FROM oidc_dynamic_clients WHERE client_id = ?').bind(clientId).first()).toBeNull();
@@ -212,31 +394,108 @@ describe('IdP 管理面板', () => {
 
         const staticDelete = await req(`/api/idp-admin/clients/${STATIC_CLIENT_ID}`, {
             method: 'DELETE',
-            headers: adminHeaders(),
+            headers: { Cookie: cookie },
         });
         expect(staticDelete.status).toBe(403);
     });
 
     it('校验回调地址、scope 等客户端配置', async () => {
+        const { cookie } = await loginAdmin();
         const noRedirect = await req('/api/idp-admin/clients', {
             method: 'POST',
-            headers: adminHeaders(),
+            headers: jsonHeaders(cookie),
             body: JSON.stringify(clientPayload({ redirect_uris: [] })),
         });
         expect(noRedirect.status).toBe(400);
 
         const insecureRedirect = await req('/api/idp-admin/clients', {
             method: 'POST',
-            headers: adminHeaders(),
+            headers: jsonHeaders(cookie),
             body: JSON.stringify(clientPayload({ redirect_uris: ['http://example.com/callback'] })),
         });
         expect(insecureRedirect.status).toBe(400);
 
         const badScope = await req('/api/idp-admin/clients', {
             method: 'POST',
-            headers: adminHeaders(),
+            headers: jsonHeaders(cookie),
             body: JSON.stringify(clientPayload({ scope: 'openid admin' })),
         });
         expect(badScope.status).toBe(400);
+    });
+
+    it('管理员可以给其他管理员绑定、替换和移除 GPG 公钥', async () => {
+        const { cookie } = await loginAdmin();
+
+        const listResponse = await req('/api/idp-admin/admins', { headers: { Cookie: cookie } });
+        expect(listResponse.status).toBe(200);
+        const listText = await listResponse.text();
+        expect(listText).not.toContain('password_hash');
+        expect(listText).not.toContain('unused');
+        expect(listText).not.toContain('BEGIN PGP PUBLIC KEY BLOCK');
+        const list = JSON.parse(listText);
+        expect(list.viewer).toMatchObject({ username: TEST_ADMIN_USERNAME });
+        expect(list.admins.find((admin) => admin.id === TEST_ADMIN_ID)).toMatchObject({
+            username: TEST_ADMIN_USERNAME,
+            has_gpg: true,
+            is_current: true,
+        });
+        expect(list.admins.find((admin) => admin.id === OTHER_ADMIN_ID)).toMatchObject({
+            username: OTHER_ADMIN_USERNAME,
+            has_gpg: false,
+        });
+
+        const bindResponse = await req(`/api/idp-admin/admins/${OTHER_ADMIN_ID}/gpg`, {
+            method: 'PUT',
+            headers: jsonHeaders(cookie),
+            body: JSON.stringify({ public_key: otherPublicKey }),
+        });
+        expect(bindResponse.status).toBe(200);
+        const bindData = await bindResponse.json();
+        expect(bindData.admin).toMatchObject({
+            id: OTHER_ADMIN_ID,
+            has_gpg: true,
+            gpg_key_fingerprint: otherKeyInfo.fingerprint,
+        });
+
+        const otherLogin = await loginAs(OTHER_ADMIN_USERNAME, otherPrivateKey);
+        expect(otherLogin.cookie).toBeTruthy();
+
+        const replaceResponse = await req(`/api/idp-admin/admins/${OTHER_ADMIN_ID}/gpg`, {
+            method: 'PUT',
+            headers: jsonHeaders(cookie),
+            body: JSON.stringify({ public_key: otherPublicKey }),
+        });
+        expect(replaceResponse.status).toBe(200);
+        expect((await req('/api/idp-admin/clients', { headers: { Cookie: otherLogin.cookie } })).status).toBe(401);
+
+        const removeResponse = await req(`/api/idp-admin/admins/${OTHER_ADMIN_ID}/gpg`, {
+            method: 'DELETE',
+            headers: { Cookie: cookie },
+        });
+        expect(removeResponse.status).toBe(200);
+        expect((await requestChallenge(OTHER_ADMIN_USERNAME)).status).toBe(400);
+
+        const lastAdminRemove = await req(`/api/idp-admin/admins/${TEST_ADMIN_ID}/gpg`, {
+            method: 'DELETE',
+            headers: { Cookie: cookie },
+        });
+        expect(lastAdminRemove.status).toBe(409);
+    });
+
+    it('拒绝无效或包含私钥的 GPG 公钥', async () => {
+        const { cookie } = await loginAdmin();
+        const privateKeyResponse = await req(`/api/idp-admin/admins/${OTHER_ADMIN_ID}/gpg`, {
+            method: 'PUT',
+            headers: jsonHeaders(cookie),
+            body: JSON.stringify({ public_key: adminPrivateKey }),
+        });
+        expect(privateKeyResponse.status).toBe(400);
+
+        const invalidKeyResponse = await req(`/api/idp-admin/admins/${OTHER_ADMIN_ID}/gpg`, {
+            method: 'PUT',
+            headers: jsonHeaders(cookie),
+            body: JSON.stringify({ public_key: 'not-a-gpg-public-key' }),
+        });
+        expect(invalidKeyResponse.status).toBe(400);
     });
 });

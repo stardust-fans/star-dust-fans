@@ -54,14 +54,17 @@ SAML 2.0 入口提供 IdP 元数据、HTTP-Redirect/HTTP-POST SSO、带 XML Sign
 - `OIDC_CLIENTS`：客户端 JSON 数组，包含 `client_id`、`client_name`、`redirect_uris`、`post_logout_redirect_uris`、`token_endpoint_auth_method`、`grant_types`、`response_types`、`scope`、可选 `jwks`/`require_signed_request_object`，以及 confidential client 的 `client_secret`；必须作为 Worker secret。通过 IdP 面板新增的客户端保存在 D1，不需要写入这里；这里的客户端在面板内只读展示。
 - `OIDC_SIGNING_JWKS`：至少一个 RS256 私钥的 JWK Set；必须作为 Worker secret。第一把密钥签发 ID Token/JARM，所有公钥通过 JWKS 端点发布，轮换时保留旧公钥直到现有令牌过期。
 - `OIDC_INITIAL_ACCESS_TOKEN`：启用动态注册时使用的初始 Bearer token；必须作为 Worker secret。不配置时注册端点不会出现在 discovery 文档中。
-- `IDP_ADMIN_SECRET`：IdP 管理面板 `/idp-admin/` 的 Bearer 访问密钥，至少 32 个字符；必须作为 Worker secret，独立于 `TOKEN_SECRET` 和站点管理员登录。
 - `SAML_ENTITY_ID`、`SAML_BASE_URL`、`SAML_SIGNING_JWK`、`SAML_SIGNING_CERT`、`SAML_SERVICE_PROVIDERS`：SAML IdP 的 entity ID、端点基址、RSA 私钥、证书和服务提供方 JSON；私钥/证书/服务提供方配置必须作为 Worker secret。
 - `SAML_ALLOW_UNSIGNED_REQUESTS`：仅在已知的内部服务提供方需要接受未签名请求时设置为 `true`；生产环境默认关闭。
 - `SCIM_BEARER_TOKEN`：SCIM 管理端点的专用 Bearer token；必须作为 Worker secret，不能复用 OIDC 或管理员 token。
 
 不要把这些值写入 `wrangler.jsonc`、源码或日志。OIDC discovery 位于 `/.well-known/openid-configuration`，公开密钥位于 `/.well-known/jwks.json`，SAML 元数据位于 `/saml/metadata`，SCIM discovery 位于 `/scim/v2/ServiceProviderConfig`。
 
-IdP 管理面板位于 `/idp-admin/`。输入 `IDP_ADMIN_SECRET` 后可以查看环境变量客户端、新增 / 编辑 / 删除 D1 中的下游 OIDC 客户端，并生成或轮换 Client Secret。Client Secret 只在创建或轮换时显示一次；新增客户端立即生效。现有 `OIDC_CLIENTS` 客户端保持只读，不修改环境变量。上线前执行 `npx wrangler secret put IDP_ADMIN_SECRET` 设置一个至少 32 个字符的随机值，不要复用现有密钥。
+IdP 管理面板位于 `/idp-admin/`。登录不再使用共享访问密钥，而是复用站点管理员账号并校验其绑定的 GPG 公钥：服务端生成一次性随机挑战，用该管理员的 GPG 公钥加密为 ASCII-armored PGP 密文；管理员在本地用私钥解密，把明文提交回来，验证通过后下发 12 小时有效的 HttpOnly 会话 Cookie（`SameSite=Strict`）。挑战只保存哈希，5 分钟有效且只能使用一次；服务器不会接触管理员私钥。
+
+首个管理员的 GPG 公钥需要由部署者写入 D1 `admins` 表（迁移 `0018_add_idp_admin_gpg.sql` 会添加 `gpg_public_key`、`gpg_key_fingerprint`、`gpg_key_uid`、`gpg_key_updated_at` 字段以及挑战/会话表）。绑定后，已登录管理员可以在面板的「管理员 GPG」中给其他现有站点管理员添加、替换或移除 GPG 公钥；至少保留一个可登录管理员。站点后台的原密码登录保持不变。
+
+管理面板可以查看环境变量客户端、新增 / 编辑 / 删除 D1 中的下游 OIDC 客户端，并生成或轮换 Client Secret。Client Secret 只在创建或轮换时显示一次；新增客户端立即生效。现有 `OIDC_CLIENTS` 客户端保持只读，不修改环境变量。
 
 ## 一些....小故事？
 

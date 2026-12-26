@@ -1,8 +1,11 @@
+import * as openpgp from 'openpgp';
 import { normalizeIssuer, validateRegistration } from './oidc.js';
 
 const PROVIDER_SCOPES = new Set(['openid', 'profile', 'email', 'offline_access']);
-const ADMIN_SECRET_MIN_LENGTH = 32;
 const REGISTRATION_TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60;
+const GPG_CHALLENGE_TTL_SECONDS = 5 * 60;
+const GPG_SESSION_TTL_SECONDS = 12 * 60 * 60;
+const GPG_SESSION_COOKIE = 'idpAdminSession';
 const encoder = new TextEncoder();
 
 class IdpAdminError extends Error {
@@ -38,10 +41,6 @@ async function timingSafeTextEqual(left, right) {
         crypto.subtle.digest('SHA-256', encoder.encode(right)),
     ]);
     return crypto.subtle.timingSafeEqual(leftDigest, rightDigest);
-}
-
-function bearerToken(request) {
-    return request.headers.get('Authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || '';
 }
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
@@ -86,6 +85,10 @@ function publicJwks(jwks) {
             .map(({ d: _d, p: _p, q: _q, dp: _dp, dq: _dq, qi: _qi, oth: _oth, ...publicKey }) => publicKey),
     };
 }
+
+/* -------------------------------------------------------------------------- */
+/* OIDC 客户端                                                                */
+/* -------------------------------------------------------------------------- */
 
 function readStaticClients(env) {
     if (typeof env.OIDC_CLIENTS !== 'string' || !env.OIDC_CLIENTS.trim()) {
@@ -228,18 +231,6 @@ function parseRegistration(body, existing = null) {
     } catch (error) {
         throw new IdpAdminError(friendlyRegistrationError(error), 400);
     }
-}
-
-async function requireAdminSecret(request, env) {
-    const expected = env.IDP_ADMIN_SECRET;
-    if (typeof expected !== 'string' || expected.length < ADMIN_SECRET_MIN_LENGTH) {
-        return jsonResponse({ error: `IdP 管理面板未配置 IDP_ADMIN_SECRET（至少 ${ADMIN_SECRET_MIN_LENGTH} 个字符）` }, 503);
-    }
-    const received = bearerToken(request);
-    if (!received || !(await timingSafeTextEqual(received, expected))) {
-        return jsonResponse({ error: 'IdP 管理密钥无效' }, 401, { 'WWW-Authenticate': 'Bearer' });
-    }
-    return null;
 }
 
 async function listClients(env) {
@@ -395,47 +386,370 @@ function decodeClientId(value) {
     return clientId;
 }
 
-function auditMutation(env, ctx, logAuditEvent, request, eventType, client, extra = {}) {
+/* -------------------------------------------------------------------------- */
+/* GPG 登录                                                                    */
+/* -------------------------------------------------------------------------- */
+
+async function isGpgKeyExpired(key) {
+    if (!key || typeof key.getExpirationTime !== 'function') return false;
+    const expiration = await key.getExpirationTime();
+    if (expiration instanceof Date) return expiration.getTime() <= Date.now();
+    return typeof expiration === 'number' && expiration > 0 && Number.isFinite(expiration) && expiration * 1000 <= Date.now();
+}
+
+async function parseGpgPublicKey(armoredKey) {
+    if (typeof armoredKey !== 'string' || !armoredKey.trim()) {
+        throw new IdpAdminError('请填写 GPG 公钥', 400);
+    }
+    const trimmed = armoredKey.trim();
+    if (trimmed.length > 64 * 1024) throw new IdpAdminError('GPG 公钥过长', 400);
+    if (trimmed.includes('-----BEGIN PGP PRIVATE KEY BLOCK-----')) {
+        throw new IdpAdminError('请提供 GPG 公钥，不要粘贴私钥', 400);
+    }
+
+    let key;
+    try {
+        key = await openpgp.readKey({ armoredKey: trimmed });
+    } catch {
+        throw new IdpAdminError('无法解析 GPG 公钥', 400);
+    }
+    if (typeof key.isPrivate === 'function' && key.isPrivate()) {
+        throw new IdpAdminError('请提供 GPG 公钥，不要粘贴私钥', 400);
+    }
+
+    try {
+        if (typeof key.isRevoked === 'function' && (await key.isRevoked())) {
+            throw new IdpAdminError('该 GPG 公钥已吊销', 400);
+        }
+        if (await isGpgKeyExpired(key)) {
+            throw new IdpAdminError('该 GPG 公钥已过期', 400);
+        }
+        const encryptionKey = await key.getEncryptionKey();
+        if (typeof encryptionKey.isRevoked === 'function' && (await encryptionKey.isRevoked())) {
+            throw new IdpAdminError('该 GPG 公钥的加密子密钥已吊销', 400);
+        }
+        if (await isGpgKeyExpired(encryptionKey)) {
+            throw new IdpAdminError('该 GPG 公钥的加密子密钥已过期', 400);
+        }
+        const testMessage = await openpgp.createMessage({ text: 'stardust-gpg-key-check' });
+        await openpgp.encrypt({ message: testMessage, encryptionKeys: key });
+    } catch (error) {
+        if (error instanceof IdpAdminError) throw error;
+        throw new IdpAdminError('该 GPG 公钥没有可用的加密子密钥', 400);
+    }
+
+    const uid = (key.getUserIDs()[0] || key.getFingerprint()).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 500);
+    return {
+        armoredKey: trimmed,
+        fingerprint: key.getFingerprint().toUpperCase(),
+        uid,
+        key,
+    };
+}
+
+async function encryptGpgChallenge(armoredKey, challenge) {
+    try {
+        const publicKey = await openpgp.readKey({ armoredKey });
+        const message = await openpgp.createMessage({ text: challenge });
+        return await openpgp.encrypt({ message, encryptionKeys: publicKey });
+    } catch (error) {
+        console.error('❌ IdP GPG 挑战加密失败:', error.message);
+        throw new IdpAdminError('无法生成 GPG 登录挑战', 500);
+    }
+}
+
+function getSessionToken(request) {
+    const header = request.headers.get('Cookie') || '';
+    for (const part of header.split(';')) {
+        const trimmed = part.trim();
+        const separator = trimmed.indexOf('=');
+        if (separator < 0 || trimmed.slice(0, separator) !== GPG_SESSION_COOKIE) continue;
+        try {
+            return decodeURIComponent(trimmed.slice(separator + 1));
+        } catch {
+            return '';
+        }
+    }
+    return '';
+}
+
+function sessionCookie(request, token, maxAge = GPG_SESSION_TTL_SECONDS) {
+    const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+    return `${GPG_SESSION_COOKIE}=${token}; Path=/api/idp-admin; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+
+function clearSessionCookie(request) {
+    return sessionCookie(request, '', 0);
+}
+
+async function authenticateAdminSession(request, env) {
+    const token = getSessionToken(request);
+    if (!token) return null;
+    const tokenHash = await sha256Base64Url(token);
+    const row = await env.DB.prepare(`
+        SELECT s.token_hash, s.expires_at, a.id, a.username, a.role
+        FROM idp_admin_sessions s
+        JOIN admins a ON a.id = s.admin_id
+        WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+          AND a.gpg_public_key IS NOT NULL AND a.gpg_public_key <> ''
+    `).bind(tokenHash, nowSeconds()).first();
+    if (!row) return null;
+    return {
+        sessionHash: row.token_hash,
+        expiresAt: row.expires_at,
+        admin: { id: row.id, username: row.username, role: row.role },
+    };
+}
+
+async function createAdminSession(env, adminId) {
+    const token = randomToken();
+    const now = nowSeconds();
+    const expiresAt = now + GPG_SESSION_TTL_SECONDS;
+    await env.DB.prepare(
+        'INSERT INTO idp_admin_sessions (token_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
+    ).bind(await sha256Base64Url(token), adminId, expiresAt, now).run();
+    return { token, expiresAt };
+}
+
+async function revokeSession(env, sessionHash) {
+    if (!sessionHash) return;
+    await env.DB.prepare(
+        'UPDATE idp_admin_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL'
+    ).bind(nowSeconds(), sessionHash).run();
+}
+
+async function revokeAdminSessions(env, adminId) {
+    await env.DB.prepare(
+        'UPDATE idp_admin_sessions SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL'
+    ).bind(nowSeconds(), adminId).run();
+}
+
+async function cleanupAuth(env, now = nowSeconds()) {
+    await env.DB.batch([
+        env.DB.prepare('DELETE FROM idp_admin_challenges WHERE expires_at <= ? OR consumed_at IS NOT NULL').bind(now),
+        env.DB.prepare('DELETE FROM idp_admin_sessions WHERE expires_at <= ? OR revoked_at IS NOT NULL').bind(now),
+    ]);
+}
+
+async function createGpgChallenge(env, admin) {
+    const now = nowSeconds();
+    const challengeId = randomToken();
+    const challenge = randomToken();
+    const ciphertext = await encryptGpgChallenge(admin.gpg_public_key, challenge);
+    const expiresAt = now + GPG_CHALLENGE_TTL_SECONDS;
+    await cleanupAuth(env, now);
+    await env.DB.prepare(
+        'INSERT INTO idp_admin_challenges (id, admin_id, challenge_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).bind(challengeId, admin.id, await sha256Base64Url(challenge), expiresAt, now).run();
+    return { challengeId, ciphertext, expiresAt };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 管理员 GPG 公钥                                                             */
+/* -------------------------------------------------------------------------- */
+
+function adminProfile(admin) {
+    return { id: admin.id, username: admin.username, role: admin.role };
+}
+
+function mapAdminRow(row) {
+    return {
+        id: row.id,
+        username: row.username,
+        role: row.role,
+        has_gpg: Boolean(row.gpg_public_key),
+        gpg_key_fingerprint: row.gpg_key_fingerprint || null,
+        gpg_key_uid: row.gpg_key_uid || null,
+        gpg_key_updated_at: row.gpg_key_updated_at || null,
+    };
+}
+
+async function getAdminById(env, adminId) {
+    return await env.DB.prepare(
+        'SELECT id, username, role, gpg_public_key, gpg_key_fingerprint, gpg_key_uid, gpg_key_updated_at FROM admins WHERE id = ?'
+    ).bind(adminId).first();
+}
+
+async function getAdminByUsername(env, username) {
+    return await env.DB.prepare(
+        'SELECT id, username, role, gpg_public_key FROM admins WHERE username = ?'
+    ).bind(username).first();
+}
+
+async function listAdmins(env, viewerId) {
+    const result = await env.DB.prepare(
+        'SELECT id, username, role, gpg_public_key, gpg_key_fingerprint, gpg_key_uid, gpg_key_updated_at FROM admins ORDER BY id ASC'
+    ).all();
+    return (result.results || []).map((row) => ({
+        ...mapAdminRow(row),
+        is_current: row.id === viewerId,
+    }));
+}
+
+async function clearAdminChallengesAndSessions(env, adminId) {
+    const now = nowSeconds();
+    await env.DB.batch([
+        env.DB.prepare('DELETE FROM idp_admin_challenges WHERE admin_id = ?').bind(adminId),
+        env.DB.prepare('UPDATE idp_admin_sessions SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL').bind(now, adminId),
+    ]);
+}
+
+async function setAdminGpgKey(env, adminId, armoredKey) {
+    const info = await parseGpgPublicKey(armoredKey);
+    const admin = await getAdminById(env, adminId);
+    if (!admin) throw new IdpAdminError('管理员不存在', 404);
+    const now = nowSeconds();
+    await env.DB.prepare(`
+        UPDATE admins
+        SET gpg_public_key = ?, gpg_key_fingerprint = ?, gpg_key_uid = ?, gpg_key_updated_at = ?
+        WHERE id = ?
+    `).bind(info.armoredKey, info.fingerprint, info.uid, now, adminId).run();
+    await clearAdminChallengesAndSessions(env, adminId);
+    return { success: true, admin: mapAdminRow(await getAdminById(env, adminId)) };
+}
+
+async function removeAdminGpgKey(env, adminId) {
+    const admin = await getAdminById(env, adminId);
+    if (!admin) throw new IdpAdminError('管理员不存在', 404);
+    if (!admin.gpg_public_key) throw new IdpAdminError('该管理员尚未绑定 GPG 公钥', 404);
+    const result = await env.DB.prepare(`
+        UPDATE admins
+        SET gpg_public_key = NULL, gpg_key_fingerprint = NULL, gpg_key_uid = NULL, gpg_key_updated_at = NULL
+        WHERE id = ? AND (
+            SELECT COUNT(*) FROM admins WHERE gpg_public_key IS NOT NULL AND gpg_public_key <> ''
+        ) > 1
+    `).bind(adminId).run();
+    if (result.meta?.changes !== 1) {
+        throw new IdpAdminError('至少保留一个可登录管理面板的 GPG 管理员', 409);
+    }
+    await clearAdminChallengesAndSessions(env, adminId);
+    return { success: true, admin: mapAdminRow(await getAdminById(env, adminId)) };
+}
+
+function parseAdminId(value) {
+    if (!/^\d+$/.test(value)) throw new IdpAdminError('管理员 ID 格式不正确', 400);
+    const id = Number(value);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new IdpAdminError('管理员 ID 格式不正确', 400);
+    return id;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 审计                                                                        */
+/* -------------------------------------------------------------------------- */
+
+function auditMutation(env, ctx, logAuditEvent, request, eventType, actor, targetTable, targetId, summary) {
     if (!ctx?.waitUntil || typeof logAuditEvent !== 'function') return;
     ctx.waitUntil(logAuditEvent(env, {
         eventType,
-        actorAdminId: null,
-        actorUsername: 'IdP 管理面板',
-        targetTable: 'oidc_dynamic_clients',
-        targetId: null,
-        summary: {
-            client_id: client.client_id,
-            client_name: client.client_name,
-            ...extra,
-        },
+        actorAdminId: actor?.id ?? null,
+        actorUsername: actor?.username ?? null,
+        targetTable,
+        targetId,
+        summary,
         request,
     }));
 }
+
+/* -------------------------------------------------------------------------- */
+/* 请求入口                                                                    */
+/* -------------------------------------------------------------------------- */
 
 export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent } = {}) {
     const url = new URL(request.url);
     const path = url.pathname;
     if (!path.startsWith('/api/idp-admin/')) return null;
 
-    const authError = await requireAdminSecret(request, env);
-    if (authError) return authError;
-
     try {
+        if (path === '/api/idp-admin/auth/challenge') {
+            if (request.method !== 'POST') return jsonResponse({ error: '不支持的请求方法' }, 405);
+            const body = await readJsonBody(request);
+            const username = typeof body.username === 'string' ? body.username.trim() : '';
+            if (!username || username.length > 50) throw new IdpAdminError('管理员用户名无效', 400);
+            const admin = await getAdminByUsername(env, username);
+            if (!admin || !admin.gpg_public_key) {
+                throw new IdpAdminError('管理员不存在或尚未绑定 GPG 公钥', 400);
+            }
+            const challenge = await createGpgChallenge(env, admin);
+            return jsonResponse({
+                challenge_id: challenge.challengeId,
+                ciphertext: challenge.ciphertext,
+                expires_at: challenge.expiresAt,
+            });
+        }
+
+        if (path === '/api/idp-admin/auth/verify') {
+            if (request.method !== 'POST') return jsonResponse({ error: '不支持的请求方法' }, 405);
+            const body = await readJsonBody(request);
+            const challengeId = typeof body.challenge_id === 'string' ? body.challenge_id.trim() : '';
+            const plaintext = typeof body.plaintext === 'string' ? body.plaintext.trim() : '';
+            if (!challengeId || !plaintext || challengeId.length > 200 || plaintext.length > 1000) {
+                throw new IdpAdminError('挑战或解密结果格式不正确', 400);
+            }
+            const now = nowSeconds();
+            const row = await env.DB.prepare(`
+                SELECT c.id, c.admin_id, c.challenge_hash, c.expires_at, c.consumed_at,
+                       a.id AS admin_row_id, a.username, a.role
+                FROM idp_admin_challenges c
+                JOIN admins a ON a.id = c.admin_id
+                WHERE c.id = ? AND a.gpg_public_key IS NOT NULL AND a.gpg_public_key <> ''
+            `).bind(challengeId).first();
+            if (!row || row.consumed_at || row.expires_at <= now) {
+                throw new IdpAdminError('挑战已过期或无效，请重新获取密文', 400);
+            }
+            const challengeHash = await sha256Base64Url(plaintext);
+            if (!(await timingSafeTextEqual(challengeHash, row.challenge_hash))) {
+                throw new IdpAdminError('解密结果不正确，请检查是否完整复制明文', 401);
+            }
+            const consumed = await env.DB.prepare(
+                'UPDATE idp_admin_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?'
+            ).bind(now, challengeId, now).run();
+            if (consumed.meta?.changes !== 1) {
+                throw new IdpAdminError('挑战已过期或无效，请重新获取密文', 400);
+            }
+            const session = await createAdminSession(env, row.admin_id);
+            const admin = { id: row.admin_id, username: row.username, role: row.role };
+            auditMutation(env, ctx, logAuditEvent, request, 'login_success', admin, null, null, { method: 'gpg' });
+            return jsonResponse({ success: true, admin: adminProfile(admin), expires_at: session.expiresAt }, 200, {
+                'Set-Cookie': sessionCookie(request, session.token),
+            });
+        }
+
+        if (path === '/api/idp-admin/auth/logout') {
+            if (request.method !== 'POST') return jsonResponse({ error: '不支持的请求方法' }, 405);
+            const token = getSessionToken(request);
+            if (token) await revokeSession(env, await sha256Base64Url(token));
+            return jsonResponse({ success: true }, 200, { 'Set-Cookie': clearSessionCookie(request) });
+        }
+
+        const auth = await authenticateAdminSession(request, env);
+        if (!auth) return jsonResponse({ error: '请先使用 GPG 登录' }, 401);
+        const viewer = adminProfile(auth.admin);
+
         if (path === '/api/idp-admin/clients') {
-            if (request.method === 'GET') return jsonResponse(await listClients(env));
+            if (request.method === 'GET') {
+                return jsonResponse({ ...(await listClients(env)), viewer });
+            }
             if (request.method === 'POST') {
                 const result = await createClient(env, await readJsonBody(request));
-                auditMutation(env, ctx, logAuditEvent, request, 'create', result.client);
+                auditMutation(env, ctx, logAuditEvent, request, 'create', viewer, 'oidc_dynamic_clients', null, {
+                    client_id: result.client.client_id,
+                    client_name: result.client.client_name,
+                });
                 return jsonResponse(result, 201);
             }
             return jsonResponse({ error: '不支持的请求方法' }, 405);
         }
 
         const rotateMatch = path.match(/^\/api\/idp-admin\/clients\/([^/]+)\/rotate-secret$/);
-        if (rotateMatch && request.method === 'POST') {
+        if (rotateMatch) {
+            if (request.method !== 'POST') return jsonResponse({ error: '不支持的请求方法' }, 405);
             const clientId = decodeClientId(rotateMatch[1]);
             const result = await rotateClientSecret(env, clientId);
-            auditMutation(env, ctx, logAuditEvent, request, 'update', result.client, { action: 'rotate_secret' });
+            auditMutation(env, ctx, logAuditEvent, request, 'update', viewer, 'oidc_dynamic_clients', null, {
+                client_id: result.client.client_id,
+                client_name: result.client.client_name,
+                action: 'rotate_secret',
+            });
             return jsonResponse(result);
         }
 
@@ -444,13 +758,47 @@ export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent }
             const clientId = decodeClientId(clientMatch[1]);
             if (request.method === 'PUT' || request.method === 'PATCH') {
                 const result = await updateClient(env, clientId, await readJsonBody(request));
-                auditMutation(env, ctx, logAuditEvent, request, 'update', result.client);
+                auditMutation(env, ctx, logAuditEvent, request, 'update', viewer, 'oidc_dynamic_clients', null, {
+                    client_id: result.client.client_id,
+                    client_name: result.client.client_name,
+                });
                 return jsonResponse(result);
             }
             if (request.method === 'DELETE') {
                 const result = await deleteClient(env, clientId);
-                auditMutation(env, ctx, logAuditEvent, request, 'delete', result.client);
+                auditMutation(env, ctx, logAuditEvent, request, 'delete', viewer, 'oidc_dynamic_clients', null, {
+                    client_id: result.client.client_id,
+                    client_name: result.client.client_name,
+                });
                 return jsonResponse({ success: true, client_id: result.client_id });
+            }
+            return jsonResponse({ error: '不支持的请求方法' }, 405);
+        }
+
+        if (path === '/api/idp-admin/admins') {
+            if (request.method !== 'GET') return jsonResponse({ error: '不支持的请求方法' }, 405);
+            return jsonResponse({ viewer, admins: await listAdmins(env, auth.admin.id) });
+        }
+
+        const gpgMatch = path.match(/^\/api\/idp-admin\/admins\/(\d+)\/gpg$/);
+        if (gpgMatch) {
+            const adminId = parseAdminId(gpgMatch[1]);
+            if (request.method === 'PUT' || request.method === 'PATCH') {
+                const body = await readJsonBody(request);
+                const publicKey = typeof body.public_key === 'string' ? body.public_key : '';
+                const result = await setAdminGpgKey(env, adminId, publicKey);
+                auditMutation(env, ctx, logAuditEvent, request, 'update', viewer, 'admins', adminId, {
+                    action: 'set_gpg',
+                    fingerprint: result.admin.gpg_key_fingerprint,
+                });
+                return jsonResponse(result);
+            }
+            if (request.method === 'DELETE') {
+                const result = await removeAdminGpgKey(env, adminId);
+                auditMutation(env, ctx, logAuditEvent, request, 'update', viewer, 'admins', adminId, {
+                    action: 'remove_gpg',
+                });
+                return jsonResponse(result);
             }
             return jsonResponse({ error: '不支持的请求方法' }, 405);
         }

@@ -56,3 +56,7 @@ export function formatSecretExpiry(seconds) {
   if (!seconds) return '长期有效';
   return new Date(seconds * 1000).toLocaleString('zh-CN', { hour12: false });
 }
+
+export function adminRoleLabel(role) {
+  return { super: '超级管理员', admin: '管理员' }[role] || role || '管理员';
+}
