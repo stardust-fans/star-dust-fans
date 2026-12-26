@@ -5,7 +5,7 @@
         <span class="idp-kicker">TRUSTED ADMINISTRATORS</span>
         <h1>管理员 GPG</h1>
         <p>
-          GPG 公钥绑定到现有站点管理员账号。管理员登录时需使用对应主密钥对随机挑战签名；只有绑定了 GPG 公钥的管理员才能登录 IdP 面板，站点后台的密码登录不受影响。
+          GPG 公钥绑定到现有站点管理员账号，作为 IdP 面板的准入条件。管理员可以用主密钥签名登录，也可以使用现有站点管理员密码作为备用登录；站点后台的密码登录不受影响。
         </p>
       </div>
       <div class="idp-hero-actions">

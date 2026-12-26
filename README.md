@@ -62,6 +62,8 @@ SAML 2.0 入口提供 IdP 元数据、HTTP-Redirect/HTTP-POST SSO、带 XML Sign
 
 IdP 管理面板位于 `/idp-admin/`。登录不再使用共享访问密钥，而是复用站点管理员账号并校验其绑定的 GPG 公钥主密钥：服务端生成一次性随机挑战并将其哈希保存到 D1；管理员在本地用主密钥对挑战做 clearsign 签名（`gpg --local-user <主密钥ID>! --clearsign ...`），把完整的 clearsigned 文本提交回来。服务端使用该管理员的公钥验证签名，要求签名确认来自**主密钥**而不是签名子密钥，并核对签名内容的哈希；验证通过后下发 12 小时有效的 HttpOnly 会话 Cookie（`SameSite=Strict`）。挑战 5 分钟有效且只能使用一次；服务器不会接触管理员私钥。
 
+作为备用方式，已绑定 GPG 公钥的站点管理员也可以使用现有站点管理员密码登录 IdP 面板。密码复用 `admins.password_hash`，不新增共享 secret；未绑定 GPG 公钥的管理员不能使用密码备用登录。
+
 首个管理员的 GPG 公钥需要由部署者写入 D1 `admins` 表（迁移 `0018_add_idp_admin_gpg.sql` 会添加 `gpg_public_key`、`gpg_key_fingerprint`、`gpg_key_uid`、`gpg_key_updated_at` 字段以及挑战/会话表）。绑定后，已登录管理员可以在面板的「管理员 GPG」中给其他现有站点管理员添加、替换或移除 GPG 公钥；至少保留一个可登录管理员。站点后台的原密码登录保持不变。
 
 管理面板可以查看环境变量客户端、新增 / 编辑 / 删除 D1 中的下游 OIDC 客户端，并生成或轮换 Client Secret。Client Secret 只在创建或轮换时显示一次；新增客户端立即生效。现有 `OIDC_CLIENTS` 客户端保持只读，不修改环境变量。

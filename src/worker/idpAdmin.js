@@ -6,6 +6,7 @@ const REGISTRATION_TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60;
 const GPG_CHALLENGE_TTL_SECONDS = 5 * 60;
 const GPG_SESSION_TTL_SECONDS = 12 * 60 * 60;
 const GPG_SESSION_COOKIE = 'idpAdminSession';
+const DUMMY_PASSWORD_HASH = 'pbkdf2-sha256$50000$5odBT/N538xlVrDF/a45bQ==$UjyWXvGUTYv1q1mx6ejZ+fX0hYR8v1eQFt8nq5eRopU=';
 const encoder = new TextEncoder();
 
 class IdpAdminError extends Error {
@@ -41,6 +42,35 @@ async function timingSafeTextEqual(left, right) {
         crypto.subtle.digest('SHA-256', encoder.encode(right)),
     ]);
     return crypto.subtle.timingSafeEqual(leftDigest, rightDigest);
+}
+
+function base64ToBytes(encoded) {
+    const binary = atob(encoded);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+}
+
+async function verifyPasswordHash(password, encoded) {
+    try {
+        const [algorithm, iterationsText, saltText, expectedText] = String(encoded).split('$');
+        if (algorithm !== 'pbkdf2-sha256') return false;
+        const iterations = Number.parseInt(iterationsText, 10);
+        if (!Number.isSafeInteger(iterations) || iterations <= 0) return false;
+        const salt = base64ToBytes(saltText);
+        const expected = base64ToBytes(expectedText);
+        const keyMaterial = await crypto.subtle.importKey(
+            'raw', encoder.encode(password), { name: 'PBKDF2' }, false, ['deriveBits']
+        );
+        const derivedBits = await crypto.subtle.deriveBits(
+            { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, keyMaterial, expected.length * 8
+        );
+        const actual = new Uint8Array(derivedBits);
+        if (actual.length !== expected.length) return false;
+        return crypto.subtle.timingSafeEqual(actual, expected);
+    } catch {
+        return false;
+    }
 }
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
@@ -619,6 +649,15 @@ async function getAdminByUsername(env, username) {
     ).bind(username).first();
 }
 
+async function authenticateAdminWithPassword(env, username, password) {
+    const admin = await env.DB.prepare(
+        'SELECT id, username, role, password_hash, gpg_public_key FROM admins WHERE username = ?'
+    ).bind(username).first();
+    const passwordOk = await verifyPasswordHash(password, admin?.password_hash || DUMMY_PASSWORD_HASH);
+    if (!admin || !passwordOk || !admin.gpg_public_key) return null;
+    return admin;
+}
+
 async function listAdmins(env, viewerId) {
     const result = await env.DB.prepare(
         'SELECT id, username, role, gpg_public_key, gpg_key_fingerprint, gpg_key_uid, gpg_key_updated_at FROM admins ORDER BY id ASC'
@@ -723,6 +762,26 @@ export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent }
                 challenge_text: challenge.challengeText,
                 primary_key_id: primaryKeyId,
                 expires_at: challenge.expiresAt,
+            });
+        }
+
+        if (path === '/api/idp-admin/auth/password') {
+            if (request.method !== 'POST') return jsonResponse({ error: '不支持的请求方法' }, 405);
+            const body = await readJsonBody(request);
+            const username = typeof body.username === 'string' ? body.username.trim() : '';
+            const password = typeof body.password === 'string' ? body.password : '';
+            if (!username || username.length > 50 || !password || password.length > 512) {
+                throw new IdpAdminError('管理员账号或密码格式不正确', 400);
+            }
+            const admin = await authenticateAdminWithPassword(env, username, password);
+            if (!admin) {
+                throw new IdpAdminError('管理员账号或密码错误，或该账号尚未绑定 GPG 公钥', 401);
+            }
+            const session = await createAdminSession(env, admin.id);
+            const profile = adminProfile(admin);
+            auditMutation(env, ctx, logAuditEvent, request, 'login_success', profile, null, null, { method: 'admin-password' });
+            return jsonResponse({ success: true, admin: profile, expires_at: session.expiresAt }, 200, {
+                'Set-Cookie': sessionCookie(request, session.token),
             });
         }
 

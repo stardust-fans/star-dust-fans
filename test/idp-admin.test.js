@@ -11,6 +11,7 @@ const STATIC_CLIENT_ID = 'env-client';
 const STATIC_CLIENT_SECRET = 'static-client-secret-with-at-least-32-bytes';
 const TEST_ADMIN_ID = 9200;
 const TEST_ADMIN_USERNAME = 'idp-gpg-admin';
+const TEST_ADMIN_PASSWORD = 'idp-admin-password-123';
 const OTHER_ADMIN_ID = 9201;
 const OTHER_ADMIN_USERNAME = 'idp-gpg-other';
 
@@ -20,6 +21,7 @@ let otherPrivateKey;
 let otherPublicKey;
 let adminKeyInfo;
 let otherKeyInfo;
+let adminPasswordHash;
 
 async function req(path, options = {}) {
     const request = new Request(`http://localhost${path}`, options);
@@ -52,6 +54,23 @@ async function readKeyInfo(armoredKey) {
     };
 }
 
+function bytesToBase64(bytes) {
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+}
+
+async function makePasswordHash(password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const keyMaterial = await crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(password), { name: 'PBKDF2' }, false, ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations: 50000, hash: 'SHA-256' }, keyMaterial, 256
+    );
+    return `pbkdf2-sha256$50000$${bytesToBase64(salt)}$${bytesToBase64(new Uint8Array(derivedBits))}`;
+}
+
 async function signChallenge(challengeText, privateKeyArmored, { primary = true } = {}) {
     const privateKey = await openpgp.readPrivateKey({ armoredKey: privateKeyArmored });
     if (primary) privateKey.subkeys = [];
@@ -72,6 +91,14 @@ function verifyChallenge(challengeId, signature) {
         method: 'POST',
         headers: jsonHeaders(),
         body: JSON.stringify({ challenge_id: challengeId, signature }),
+    });
+}
+
+function passwordLogin(username, password) {
+    return req('/api/idp-admin/auth/password', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ username, password }),
     });
 }
 
@@ -171,6 +198,7 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
         otherPrivateKey = otherKeys.privateKey;
         otherPublicKey = otherKeys.publicKey;
         otherKeyInfo = await readKeyInfo(otherPublicKey);
+        adminPasswordHash = await makePasswordHash(TEST_ADMIN_PASSWORD);
     });
 
     beforeEach(async () => {
@@ -193,6 +221,8 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
         await env.DB.prepare(
             "INSERT INTO admins (id, username, password_hash, role, permissions) VALUES (?, ?, 'unused', 'admin', NULL)"
         ).bind(OTHER_ADMIN_ID, OTHER_ADMIN_USERNAME).run();
+        await env.DB.prepare('UPDATE admins SET password_hash = ? WHERE id IN (?, ?)')
+            .bind(adminPasswordHash, TEST_ADMIN_ID, OTHER_ADMIN_ID).run();
     });
 
     it('未登录、旧共享密钥和无效会话不能访问管理接口', async () => {
@@ -282,6 +312,19 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
 
         const primarySignature = await signChallenge(challenge.challenge_text, adminPrivateKey);
         expect((await verifyChallenge(challenge.challenge_id, primarySignature)).status).toBe(200);
+    });
+
+    it('站点管理员密码可作为备用登录方式，未绑定 GPG 的管理员不能用密码登录', async () => {
+        expect((await passwordLogin(TEST_ADMIN_USERNAME, 'wrong-password')).status).toBe(401);
+        expect((await passwordLogin('missing-admin', TEST_ADMIN_PASSWORD)).status).toBe(401);
+        expect((await passwordLogin(OTHER_ADMIN_USERNAME, TEST_ADMIN_PASSWORD)).status).toBe(401);
+
+        const response = await passwordLogin(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
+        expect(response.status).toBe(200);
+        const cookie = sessionCookie(response);
+        expect(cookie).toBeTruthy();
+        expect((await response.json()).admin).toMatchObject({ username: TEST_ADMIN_USERNAME, role: 'super' });
+        expect((await req('/api/idp-admin/clients', { headers: { Cookie: cookie } })).status).toBe(200);
     });
 
     it('退出登录会撤销会话并清除 Cookie', async () => {
