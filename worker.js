@@ -16,6 +16,8 @@ import {
     publicSiteList,
     SITE_HOSTS,
 } from "./src/shared/sites.js";
+import { handleLrcCatalogRequest, handleLrcAdminRequest } from "./src/worker/lrc.js";
+
 // ===== 附件白名单 =====
 const ATTACHMENT_ALLOWED_EXT = new Set([
   'zip', '7z', 'rar', 'tar', 'gz', 'bz2', 'xz', 'zst',
@@ -251,6 +253,11 @@ async function handleRequest(request, env, ctx) {
         });
     }
 
+    // ===== 歌词目录：按全站黑名单动态隐藏（不改动上游 LRC / ZIP 下载）=====
+    if (path === '/data/lrc/catalog.json') {
+        return handleLrcCatalogRequest(request, env);
+    }
+
     // ===== 多站点：按域名解析当前是哪个子站 =====
     // 认不出域名（localhost / 预览域名 / 未知子域）时回落到默认站，行为与单站时期一致
     const currentSite = resolveSiteByHost(url.hostname);
@@ -384,6 +391,15 @@ async function queryAcrossSites(build) {
     if (scimResponse) return scimResponse;
 
     const isAdmin = await getAuthenticatedUser(request, env, 'admin');
+
+    // ===== 歌词黑名单后台接口 =====
+    const lrcAdminResponse = await handleLrcAdminRequest(request, env, ctx, {
+        isAdmin,
+        requirePermission,
+        jsonResponse,
+        logAuditEvent,
+    });
+    if (lrcAdminResponse) return lrcAdminResponse;
 
     // ===== 当前站点配置（前端用来上主题色 / 渲染站点选择面板）=====
     if (path === '/api/site' && method === 'GET') {

@@ -7,6 +7,7 @@ import AuditLogModule from '../modules/AuditLogModule.vue';
 import AdminsModule from '../modules/AdminsModule.vue';
 import PendingModule from '../modules/PendingModule.vue';
 import TagsModule from '../modules/TagsModule.vue';
+import LyricsBlacklistModule from '../modules/LyricsBlacklistModule.vue';
 import { useAdminAuth } from '../composables/useAdminAuth.js';
 import { NAV_ITEMS, scopeOfRoute } from '../navItems.js';
 
@@ -27,6 +28,7 @@ const router = createRouter({
         { path: '/pending', name: 'pending', component: PendingModule },
         { path: '/thanks', name: 'thanks', component: () => import('../modules/ThanksModule.vue') },
         { path: '/tags', name: 'tags', component: TagsModule },
+        { path: '/lyrics', name: 'lyrics', component: LyricsBlacklistModule },
     ],
 });
 
