@@ -31,4 +31,17 @@ describe('submission schema', () => {
         expect(shopIndexes.has('idx_shop_user_id')).toBe(true);
         expect(shopIndexes.has('idx_shop_status')).toBe(true);
     });
+
+    it('contains IdP admin GPG columns and challenge/session tables', async () => {
+        const adminColumns = await columns('admins');
+        for (const column of ['gpg_public_key', 'gpg_key_fingerprint', 'gpg_key_uid', 'gpg_key_updated_at']) {
+            expect(adminColumns.has(column)).toBe(true);
+        }
+        for (const column of ['id', 'admin_id', 'challenge_hash', 'expires_at', 'consumed_at']) {
+            expect((await columns('idp_admin_challenges')).has(column)).toBe(true);
+        }
+        for (const column of ['token_hash', 'admin_id', 'expires_at', 'revoked_at', 'created_at']) {
+            expect((await columns('idp_admin_sessions')).has(column)).toBe(true);
+        }
+    });
 });

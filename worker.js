@@ -259,7 +259,7 @@ async function handleRequest(request, env, ctx) {
         return handleLrcCatalogRequest(request, env);
     }
 
-    // ===== IdP 管理面板接口（独立密钥，不走站点管理员鉴权）=====
+    // ===== IdP 管理面板接口（GPG 挑战会话鉴权，不走站点密码鉴权）=====
     if (path.startsWith('/api/idp-admin/')) {
         return handleIdpAdminRequest(request, env, ctx, { logAuditEvent });
     }

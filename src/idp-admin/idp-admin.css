@@ -736,6 +736,233 @@ code {
   color: var(--idp-soft);
 }
 
+/* ===== 登录态、分区与管理员 ===== */
+
+.idp-whoami {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--idp-muted);
+  font-size: 0.72rem;
+}
+
+.idp-whoami i {
+  color: var(--idp-gold);
+}
+
+.idp-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--idp-line);
+  overflow-x: auto;
+}
+
+.idp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--idp-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.idp-tab:hover {
+  color: var(--idp-soft);
+}
+
+.idp-tab.active {
+  color: #fff;
+  border-bottom-color: var(--idp-blue);
+}
+
+.gpg-login-card {
+  width: min(560px, 100%);
+}
+
+.idp-login-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 18px;
+  color: var(--idp-soft);
+  font-size: 0.8rem;
+}
+
+.idp-login-identity > span {
+  color: var(--idp-muted);
+  font-size: 0.72rem;
+}
+
+.idp-gpg-step {
+  margin-bottom: 20px;
+}
+
+.idp-gpg-step .idp-kicker {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.idp-challenge-box {
+  margin: 0 0 12px;
+  padding: 13px 14px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--idp-line-strong);
+  border-radius: 8px;
+  background: rgba(7, 8, 18, 0.72);
+  color: var(--idp-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.idp-challenge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.idp-gpg-instructions p {
+  margin: 0 0 6px;
+  color: var(--idp-muted);
+  font-size: 0.74rem;
+  line-height: 1.65;
+}
+
+.idp-gpg-instructions code {
+  display: block;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--idp-line);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.2);
+  color: var(--idp-soft);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.idp-admin-panel .idp-notice {
+  margin-bottom: 20px;
+}
+
+.idp-admin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.idp-chip.ok {
+  border-color: rgba(103, 216, 153, 0.28);
+  background: rgba(103, 216, 153, 0.06);
+  color: #a7e8c5;
+}
+
+.idp-chip.warn {
+  border-color: rgba(231, 200, 119, 0.25);
+  background: rgba(231, 200, 119, 0.05);
+  color: #dfc283;
+}
+
+.idp-badge.current {
+  border-color: rgba(153, 153, 255, 0.28);
+  color: var(--idp-blue);
+}
+
+.idp-admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.idp-admin-card {
+  padding: 18px;
+  border: 1px solid var(--idp-line);
+  border-radius: 9px;
+  background: rgba(18, 21, 42, 0.62);
+}
+
+.idp-admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.idp-admin-title {
+  min-width: 0;
+}
+
+.idp-admin-title h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  color: #fff;
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+
+.idp-gpg-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--idp-line);
+}
+
+.idp-gpg-field {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.idp-gpg-field > span:first-child {
+  flex: 0 0 64px;
+  padding-top: 2px;
+  color: var(--idp-muted);
+  font-size: 0.68rem;
+}
+
+.idp-gpg-field code,
+.idp-gpg-field > span:last-child {
+  min-width: 0;
+  color: var(--idp-soft);
+  font-size: 0.72rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.idp-admin-unbound {
+  margin: 14px 0 0;
+}
+
+.idp-modal.gpg-modal {
+  width: min(640px, 100%);
+}
+
+.idp-field textarea.gpg-key-input {
+  min-height: 250px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  line-height: 1.55;
+  word-break: break-all;
+}
+
 /* ===== 表单弹窗 ===== */
 
 .idp-modal-backdrop {
@@ -1016,12 +1243,22 @@ code {
     grid-template-columns: 1fr;
   }
 
-  .idp-client-head {
+  .idp-client-head,
+  .idp-admin-head {
     flex-direction: column;
   }
 
   .idp-client-actions {
     justify-content: flex-start;
+  }
+
+  .idp-gpg-field {
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .idp-gpg-field > span:first-child {
+    flex-basis: auto;
   }
 
   .idp-panel {
