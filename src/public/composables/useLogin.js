@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import { API_BASE, fetchAPI } from "../../shared/api.js";
+import { API_BASE } from "../../shared/api.js";
 import { sessionCookieDomain } from "../../shared/sites.js";
 
 export function useLogin() {
@@ -14,14 +14,21 @@ export function useLogin() {
     // 先清掉只属于当前主机的同名旧 cookie，避免它排在主域 cookie 前面
     document.cookie = `${name}=; expires=${EPOCH}; path=/`;
     const scope = domain ? `; domain=${domain}` : "";
-    document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/${scope}; SameSite=Lax`;
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/${scope}; SameSite=Lax${secure}`;
   }
 
   function getCookie(name) {
     const match = document.cookie.match(
       new RegExp("(^| )" + name + "=([^;]+)"),
     );
-    return match ? decodeURIComponent(match[2]) : null;
+    if (!match) return null;
+    try {
+      return decodeURIComponent(match[2]);
+    } catch {
+      removeCookie(name);
+      return null;
+    }
   }
 
   function removeCookie(name) {
@@ -30,22 +37,27 @@ export function useLogin() {
     if (domain) document.cookie = `${name}=; expires=${EPOCH}; path=/; domain=${domain}`;
   }
 
+  function saveSession(data) {
+    if (data.token && data.user) {
+      setCookie("authToken", data.token, 7);
+      setCookie("user", JSON.stringify(data.user), 7);
+    }
+    return data;
+  }
+
   async function login(credentials) {
     isLoading.value = true;
     error.value = null;
 
     try {
-      const data = await fetchAPI("/login", {
+      const response = await fetch(`${API_BASE}/login`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(credentials),
       });
-
-      if (data.token) {
-        setCookie("authToken", data.token, 7);
-        setCookie("user", JSON.stringify(data.user), 7);
-      }
-
-      return data;
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw Object.assign(new Error(data.error || `请求失败（HTTP ${response.status}）`), { code: data.code });
+      return saveSession(data);
     } catch (err) {
       error.value = err.message || "登录失败";
       throw err;
@@ -54,9 +66,13 @@ export function useLogin() {
     }
   }
 
-  function logout() {
+  function clearSession() {
     removeCookie("authToken");
     removeCookie("user");
+  }
+
+  function logout() {
+    clearSession();
     window.location.reload();
   }
 
@@ -94,6 +110,8 @@ export function useLogin() {
 
   return {
     login,
+    saveSession,
+    clearSession,
     logout,
     getUser,
     getToken,

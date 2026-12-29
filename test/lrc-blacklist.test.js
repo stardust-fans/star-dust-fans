@@ -3,17 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import worker from '../worker.js';
 import { handleLrcCatalogRequest } from '../src/worker/lrc.js';
 
-const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const encodeBytes = (bytes) => btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-async function token(payload) {
-    const body = encode(JSON.stringify({ ...payload, exp: Date.now() + 60_000 }));
-    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.TOKEN_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const signature = encodeBytes(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body))));
-    return `${body}.${signature}`;
-}
+import { adminCookie } from './adminSession.js';
 
 async function req(path, options = {}) {
     const request = new Request(`http://localhost${path}`, options);
@@ -46,14 +36,12 @@ const ALBUM_A = 'alpha';
 const ALBUM_B = 'beta';
 
 describe('歌词黑名单', () => {
+    let adminSession;
+    let reviewerSession;
     beforeAll(async () => {
         env.TOKEN_SECRET = 'test-secret';
-        await env.DB.prepare(
-            "INSERT OR REPLACE INTO admins (id, username, password_hash, role, permissions) VALUES (9100, 'lrc-admin', 'unused', 'super', NULL)"
-        ).run();
-        await env.DB.prepare(
-            "INSERT OR REPLACE INTO admins (id, username, password_hash, role, permissions) VALUES (9101, 'lrc-reviewer', 'unused', 'admin', ?)"
-        ).bind(JSON.stringify(['review'])).run();
+        adminSession = await adminCookie(9100, 'lrc-admin');
+        reviewerSession = await adminCookie(9101, 'lrc-reviewer', 'admin', ['review']);
     });
 
     beforeEach(async () => {
@@ -162,18 +150,15 @@ describe('歌词黑名单', () => {
     });
 
     describe('后台黑名单接口', () => {
-        const adminHeaders = async (sub = 9100) => ({
-            Authorization: `Bearer ${await token({ sub, username: 'lrc-admin', role: 'admin' })}`,
-            'Content-Type': 'application/json',
-        });
+        const adminHeaders = () => ({ Cookie: adminSession, 'Content-Type': 'application/json' });
 
         it('需要 lyrics 权限', async () => {
-            const response = await req('/api/admin/lrc/blacklist', { headers: await adminHeaders(9101) });
+            const response = await req('/api/admin/lrc/blacklist', { headers: { Cookie: reviewerSession } });
             expect(response.status).toBe(403);
         });
 
         it('添加、查询与解除单曲', async () => {
-            const headers = await adminHeaders();
+            const headers = adminHeaders();
             const added = await req('/api/admin/lrc/blacklist', {
                 method: 'POST',
                 headers,
@@ -202,7 +187,7 @@ describe('歌词黑名单', () => {
         });
 
         it('隐藏整张专辑会清除该专辑已有的单曲条目', async () => {
-            const headers = await adminHeaders();
+            const headers = adminHeaders();
             const song = await req('/api/admin/lrc/blacklist', {
                 method: 'POST',
                 headers,
@@ -221,7 +206,7 @@ describe('歌词黑名单', () => {
         });
 
         it('拒绝不合法的 album_slug 并为不存在的条目返回 404', async () => {
-            const headers = await adminHeaders();
+            const headers = adminHeaders();
             const invalid = await req('/api/admin/lrc/blacklist', {
                 method: 'POST',
                 headers,

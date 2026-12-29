@@ -15,9 +15,15 @@ import {
     publicSiteConfig,
     publicSiteList,
     SITE_HOSTS,
+    SITES,
 } from "./src/shared/sites.js";
 import { handleLrcCatalogRequest, handleLrcAdminRequest } from "./src/worker/lrc.js";
 import { handleIdpAdminRequest } from "./src/worker/idpAdmin.js";
+import { handleAuthentication } from "./src/worker/auth.js";
+import { verifyTurnstile } from "./src/worker/turnstile.js";
+import { importOperator } from "./src/worker/songImport.js";
+import { adminProfile, authJson, readAdminSession, sameOrigin } from "./src/worker/authState.js";
+import { getAuthenticatedUser, hashPassword, maxPasswordLength, userSession, verifyPassword } from "./src/worker/credentials.js";
 
 // ===== 附件白名单 =====
 const ATTACHMENT_ALLOWED_EXT = new Set([
@@ -114,6 +120,10 @@ async function presignR2Put({ accountId, accessKeyId, secretAccessKey, bucket, k
 
     return `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
 }
+
+const otherSuper = `EXISTS (
+    SELECT 1 FROM admins WHERE id > 0 AND id <> ? AND (role = 'super' OR permissions IS NULL) LIMIT 1
+)`;
 
 function songFilter(searchParams, includeUnpublished) {
     const conditions = [includeUnpublished ? "status != 'deleted'" : "status = 'published'"];
@@ -240,8 +250,10 @@ export default {
 
 async function handleRequest(request, env, ctx) {
     const url = new URL(request.url);
-    const path = url.pathname;
     const method = request.method;
+    const songImport = (url.pathname === '/api/import/songs' && (method === 'GET' || method === 'POST'))
+        || (method === 'PUT' && /^\/api\/import\/songs\/\d+$/.test(url.pathname));
+    const path = songImport ? url.pathname.replace('/import/', '/admin/') : url.pathname;
 
     // ===== CORS 预检 =====
     if (method === 'OPTIONS') {
@@ -259,17 +271,29 @@ async function handleRequest(request, env, ctx) {
         return handleLrcCatalogRequest(request, env);
     }
 
-    // ===== IdP 管理面板接口（GPG 挑战会话鉴权，不走站点密码鉴权）=====
+    const adminRoute = path.startsWith('/api/admin/') || path.startsWith('/api/idp-admin/');
+    if (adminRoute && !sameOrigin(request)) return authJson({ error: '请求来源无效' }, 403);
+    if (path === '/api/login' || path === '/api/admin/verify' ||
+        path.startsWith('/api/admin/auth/') || path.startsWith('/api/user/auth/')) {
+        return await handleAuthentication(request, env, ctx, logAuditEvent)
+            || authJson({ error: '接口不存在' }, 404);
+    }
+    const siteKey = request.headers.get('X-Admin-Site');
+    const needsIdentity = adminRoute || (siteKey && path === '/api/tags');
+    const isAdmin = songImport ? await importOperator(request, env)
+        : needsIdentity ? await readAdminSession(request, env) : null;
     if (path.startsWith('/api/idp-admin/')) {
-        return handleIdpAdminRequest(request, env, ctx, { logAuditEvent });
+        return handleIdpAdminRequest(request, env, ctx, { logAuditEvent, admin: isAdmin });
     }
 
-    // ===== 多站点：按域名解析当前是哪个子站 =====
-    // 认不出域名（localhost / 预览域名 / 未知子域）时回落到默认站，行为与单站时期一致
-    const currentSite = resolveSiteByHost(url.hostname);
+    let currentSite = resolveSiteByHost(url.hostname);
+    if (siteKey && (adminRoute || path === '/api/tags')) {
+        if (!isAdmin) return authJson({ error: '未授权' }, 401);
+        const site = Object.hasOwn(SITES, siteKey) && SITES[siteKey];
+        if (!site || site.aggregate || !env[site.contentDb]) return authJson({ error: '站点不可用' }, 400);
+        currentSite = site;
+    }
 
-    // 内容库入口：各站的 songs / fanart / shop / comments / forum 等内容表从这里取。
-    // 尘站现在仍然指向 env.DB（同一个库），子站会指向 sites.js 里各自的 contentDb。
     // 身份表（users / admins / audit_logs / oidc_* …）不走这里，永远留在身份库 env.DB。
     function contentDb(site = currentSite) {
         return env[site?.contentDb] || env.DB;
@@ -344,6 +368,7 @@ async function queryAcrossSites(build) {
 
     // ===== CORS 响应包装函数 =====
     function jsonResponse(data, status = 200) {
+        if (adminRoute || (siteKey && isAdmin)) return authJson(data, status);
         return Response.json(data, {
             status,
             headers: {
@@ -355,8 +380,6 @@ async function queryAcrossSites(build) {
     }
 
     // ===== 管理员权限校验 =====
-    // admin 是 getAuthenticatedUser 返回的管理员身份：{ sub, username, role, permissions }
-    // role: 'super' | 'admin'；permissions: string[] | null（null = 旧账号，全权）
     function requirePermission(admin, scope) {
         if (!admin) return jsonResponse({ error: '未授权' }, 401);
         if (!adminHasPermission(admin, scope)) {
@@ -365,23 +388,11 @@ async function queryAcrossSites(build) {
         return null;
     }
 
-    // 返回给前端的管理员档案（登录 / /api/admin/me 共用）
-    function adminProfile(admin) {
-        return {
-            id: admin.sub,
-            username: admin.username,
-            role: admin.role,
-            permissions: admin.permissions,
-            isSuper: adminIsSuper(admin),
-            allAccess: admin.role === 'super' || admin.permissions === null,
-        };
-    }
-
     const oidcResponse = await handleOidcRequest(
         request,
         env,
         ctx,
-        () => getAuthenticatedUser(request, env, 'user')
+        () => getAuthenticatedUser(request, env)
     );
     if (oidcResponse) return oidcResponse;
 
@@ -389,14 +400,12 @@ async function queryAcrossSites(build) {
         request,
         env,
         ctx,
-        () => getAuthenticatedUser(request, env, 'user')
+        () => getAuthenticatedUser(request, env)
     );
     if (samlResponse) return samlResponse;
 
     const scimResponse = await handleScimRequest(request, env, ctx);
     if (scimResponse) return scimResponse;
-
-    const isAdmin = await getAuthenticatedUser(request, env, 'admin');
 
     // ===== 歌词黑名单后台接口 =====
     const lrcAdminResponse = await handleLrcAdminRequest(request, env, ctx, {
@@ -663,53 +672,6 @@ async function queryAcrossSites(build) {
         }
     }
 
-    // ===== 3. POST /api/admin/verify =====
-    if (path === '/api/admin/verify' && method === 'POST') {
-        try {
-            const body = await request.json();
-            const username = body.username;
-            const password = body.password;
-            if (!env.TOKEN_SECRET) {
-                return jsonResponse({ error: '服务未配置' }, 503);
-            }
-
-            const row = username
-                ? await env.DB.prepare('SELECT id, username, password_hash, role, permissions FROM admins WHERE username = ?').bind(username).first()
-                : null;
-
-            const passwordOk = row
-                ? await verifyPassword(password, row.password_hash)
-                : await verifyPassword(password, DUMMY_PASSWORD_HASH);
-
-            if (row && passwordOk) {
-                const token = await signToken({
-                    sub: row.id,
-                    username: row.username,
-                    role: 'admin',
-                    exp: Date.now() + 24 * 60 * 60 * 1000,
-                }, env);
-                const profile = adminProfile({
-                    sub: row.id,
-                    username: row.username,
-                    role: normalizeAdminRole(row.role),
-                    permissions: parseAdminPermissions(row.permissions),
-                });
-                ctx.waitUntil(logAuditEvent(env, {
-                    eventType: 'login_success', actorAdminId: row.id, actorUsername: row.username, request,
-                }));
-                return jsonResponse({ success: true, token, admin: profile });
-            }
-
-            ctx.waitUntil(logAuditEvent(env, {
-                eventType: 'login_failure', actorUsername: username || null, request,
-            }));
-            return jsonResponse({ error: '用户名或密码错误' }, 401);
-        } catch (error) {
-            console.error('❌ /api/admin/verify 错误:', error.message);
-            return jsonResponse({ error: error.message }, 400);
-        }
-    }
-
     // ===== 当前管理员档案（角色 + 权限范围）=====
     if (path === '/api/admin/me' && method === 'GET') {
         if (!isAdmin) return jsonResponse({ error: '未授权' }, 401);
@@ -779,11 +741,11 @@ async function queryAcrossSites(build) {
                 ? null
                 : (Array.isArray(body.permissions) ? body.permissions : []);
 
-            if (!username) {
-                return jsonResponse({ error: '用户名不能为空' }, 400);
+            if (!username || username.length > 254) {
+                return jsonResponse({ error: '用户名需为 1–254 个字符' }, 400);
             }
-            if (!password || String(password).length < 8) {
-                return jsonResponse({ error: '密码至少 8 位' }, 400);
+            if (typeof password !== 'string' || password.length < 8 || password.length > maxPasswordLength) {
+                return jsonResponse({ error: `密码需为 8–${maxPasswordLength} 位` }, 400);
             }
 
             const existing = await env.DB.prepare('SELECT id FROM admins WHERE username = ?').bind(username).first();
@@ -814,7 +776,10 @@ async function queryAcrossSites(build) {
         if (denied) return denied;
         try {
             const result = await env.DB.prepare(
-                'SELECT id, username, role, permissions, created_at FROM admins ORDER BY id ASC'
+                `SELECT a.id, a.username, a.role, a.permissions, a.created_at, length(a.gpg_public_key) > 0 AS has_gpg,
+                        EXISTS (SELECT 1 FROM auth_totp WHERE admin_id = a.id) AS has_totp,
+                        (SELECT count(*) FROM auth_passkeys WHERE admin_id = a.id) AS passkey_count
+                 FROM admins a WHERE a.id > 0 ORDER BY a.id ASC`
             ).all();
             const list = (result.results || []).map((row) => ({
                 id: row.id,
@@ -823,6 +788,9 @@ async function queryAcrossSites(build) {
                 permissions: parseAdminPermissions(row.permissions),
                 allAccess: normalizeAdminRole(row.role) === 'super' || row.permissions === null,
                 isSelf: isAdmin.sub === row.id,
+                totpEnabled: Boolean(row.has_totp),
+                hasGpg: Boolean(row.has_gpg),
+                passkeyCount: row.passkey_count,
                 created_at: row.created_at,
             }));
             return jsonResponse(list);
@@ -857,26 +825,22 @@ async function queryAcrossSites(build) {
             // 允许改自己的角色和权限，只要改完还有别人（或自己）保有全权即可
             const targetIsSuper = adminIsSuper({ role: targetRole, permissions: targetPermissions });
             const nextIsSuper = nextRole === 'super' || nextPermissions === null;
-            if (targetIsSuper && !nextIsSuper) {
-                const superRow = await env.DB.prepare(
-                    "SELECT COUNT(*) AS n FROM admins WHERE role = 'super' OR permissions IS NULL"
-                ).first();
-                if ((superRow?.n || 0) <= 1) {
-                    return jsonResponse({ error: '至少要保留一个超级管理员' }, 400);
-                }
-            }
-
+            const demoting = targetIsSuper && !nextIsSuper;
             const updates = ['role = ?', 'permissions = ?'];
             const params = [nextRole, serializeAdminPermissions(nextPermissions)];
             if (body.password !== undefined) {
-                if (!body.password || String(body.password).length < 8) {
-                    return jsonResponse({ error: '密码至少 8 位' }, 400);
+                if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > maxPasswordLength) {
+                    return jsonResponse({ error: `密码需为 8–${maxPasswordLength} 位` }, 400);
                 }
-                updates.push('password_hash = ?');
-                params.push(await hashPassword(String(body.password)));
+                updates.push('password_hash = ?', 'auth_version = auth_version + 1');
+                params.push(await hashPassword(body.password));
             }
             params.push(id);
-            await env.DB.prepare(`UPDATE admins SET ${updates.join(', ')} WHERE id = ?`).bind(...params).run();
+            if (demoting) params.push(id);
+            const updated = await env.DB.prepare(
+                `UPDATE admins SET ${updates.join(', ')} WHERE id = ?${demoting ? ' AND ' + otherSuper : ''}`
+            ).bind(...params).run();
+            if (!updated.meta.changes) return jsonResponse({ error: '至少要保留一个超级管理员' }, 400);
 
             ctx.waitUntil(logAuditEvent(env, {
                 eventType: 'update', actorAdminId: isAdmin.sub, actorUsername: isAdmin.username,
@@ -901,24 +865,19 @@ async function queryAcrossSites(build) {
                 return jsonResponse({ error: '不能删除自己' }, 400);
             }
 
-            const countRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM admins').first();
-            if ((countRow?.n || 0) <= 1) {
-                return jsonResponse({ error: '不能删除最后一个管理员账号' }, 400);
+            const target = await env.DB.prepare(
+                'SELECT username, length(gpg_public_key) > 0 AS has_gpg FROM admins WHERE id = ?'
+            ).bind(id).first();
+            if (!target) return jsonResponse({ error: '账号不存在' }, 404);
+            if (target.has_gpg) {
+                return jsonResponse({ error: '请先在身份服务中解除该账号的 GPG 授权' }, 409);
             }
-
-            const target = await env.DB.prepare('SELECT username, role, permissions FROM admins WHERE id = ?').bind(id).first();
-            if (target && adminIsSuper({ role: normalizeAdminRole(target.role), permissions: parseAdminPermissions(target.permissions) })) {
-                const superRow = await env.DB.prepare(
-                    "SELECT COUNT(*) AS n FROM admins WHERE role = 'super' OR permissions IS NULL"
-                ).first();
-                if ((superRow?.n || 0) <= 1) {
-                    return jsonResponse({ error: '至少要保留一个超级管理员' }, 400);
-                }
-            }
-
-            const result = await env.DB.prepare('DELETE FROM admins WHERE id = ?').bind(id).run();
-            if (result.meta?.changes === 0) {
-                return jsonResponse({ error: '账号不存在' }, 404);
+            const result = await env.DB.prepare(`
+                DELETE FROM admins WHERE id = ? AND COALESCE(gpg_public_key, '') = ''
+                AND ((role <> 'super' AND permissions IS NOT NULL) OR ${otherSuper})
+            `).bind(id, id).run();
+            if (!result.meta.changes) {
+                return jsonResponse({ error: '至少要保留一个超级管理员' }, 400);
             }
 
             ctx.waitUntil(logAuditEvent(env, {
@@ -946,8 +905,11 @@ async function queryAcrossSites(build) {
             if (!isValidUsername(username)) {
                 return jsonResponse({ error: '用户名需为 2–32 位字母、数字、下划线或短横线' }, 400);
             }
-            if (!email) {
-                return jsonResponse({ error: '邮箱不能为空' }, 400);
+            if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+                return jsonResponse({ error: '密码需为 6–128 位' }, 400);
+            }
+            if (!email || email.length > 254) {
+                return jsonResponse({ error: '请输入有效邮箱' }, 400);
             }
             if (body.display_name != null && typeof body.display_name !== 'string') {
                 return jsonResponse({ error: '显示名格式不正确' }, 400);
@@ -960,13 +922,13 @@ async function queryAcrossSites(build) {
                 return jsonResponse({ error: '请完成人机验证' }, 400);
             }
 
-            const turnstileResult = await verifyTurnstileToken(turnstileToken, env);
-            if (!turnstileResult.success) {
+            if (!await verifyTurnstile(request, env, turnstileToken, 'register')) {
                 return jsonResponse({ error: '人机验证失败，请重试' }, 400);
             }
 
             const existing = await env.DB.prepare(
-                'SELECT id FROM users WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE'
+                `SELECT id FROM users WHERE username = ? COLLATE NOCASE
+                 UNION ALL SELECT id FROM users WHERE email = ? COLLATE NOCASE LIMIT 1`
             ).bind(username, email).first();
 
             if (existing) {
@@ -987,57 +949,6 @@ async function queryAcrossSites(build) {
 
         } catch (error) {
             console.error('❌ /api/register 错误:', error.message);
-            return jsonResponse({ error: error.message }, 500);
-        }
-    }
-
-    // ===== 用户登录 =====
-    if (path === '/api/login' && method === 'POST') {
-        try {
-            const body = await request.json();
-            const { username, password } = body;
-            const identifier = typeof username === 'string' ? username.trim() : '';
-
-            if (!identifier || !password) {
-                return jsonResponse({ error: '用户名或邮箱及密码不能为空' }, 400);
-            }
-
-            const matches = await env.DB.prepare(
-                `SELECT id, username, COALESCE(display_name, username) AS display_name, password_hash
-                 FROM users WHERE (username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE)
-                   AND deleted_at IS NULL LIMIT 2`
-            ).bind(identifier, identifier).all();
-            const user = matches.results?.length === 1 ? matches.results[0] : null;
-
-            const scimState = user
-                ? await env.DB.prepare('SELECT active FROM scim_user_state WHERE user_id = ?').bind(user.id).first()
-                : null;
-
-            if (!user || scimState?.active === 0) {
-                return jsonResponse({ error: '用户名或密码错误' }, 401);
-            }
-
-            const passwordOk = await verifyPassword(password, user.password_hash);
-            if (!passwordOk) {
-                return jsonResponse({ error: '用户名或密码错误' }, 401);
-            }
-
-            const token = await signToken({
-                sub: user.id,
-                username: user.username,
-                role: 'user',
-                exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-            }, env);
-
-            return jsonResponse({
-                success: true,
-                token,
-                user: { id: user.id, username: user.username, display_name: user.display_name },
-                username_change_required: !isValidUsername(user.username),
-            });
-
-        } catch (error) {
-            console.error('❌ /api/login 错误:', error.message);
             return jsonResponse({ error: error.message }, 500);
         }
     }
@@ -1075,6 +986,10 @@ async function queryAcrossSites(build) {
         if (denied) return denied;
         try {
             const body = await request.json();
+            if (songImport) {
+                body.status = 'published';
+                body.flag_reason = null;
+            }
             const { bvid, special_tags, collaboration_details, status, flag_reason,
                     is_masterpiece, is_national_team, is_gods_descend, is_legend,
                     cover, title, description, duration, pubdate, owner, stats, cover_url } = body;
@@ -1176,6 +1091,15 @@ async function queryAcrossSites(build) {
                 coverBase64 = normalized;
             }
             const isSnapshotRefresh = title !== undefined;
+            const metadata = songImport
+                ? 'is_masterpiece = COALESCE(?, is_masterpiece), is_legend = COALESCE(?, is_legend)'
+                : `is_masterpiece = ?, is_legend = ?, is_national_team = ?, is_gods_descend = ?,
+                   special_tags = ?, collaboration_details = ?, status = ?, flag_reason = ?`;
+            const values = songImport
+                ? [is_masterpiece ?? null, is_legend ?? null]
+                : [is_masterpiece || 0, is_legend || 0, is_national_team || 0, is_gods_descend || 0,
+                    special_tags ? JSON.stringify(special_tags) : null, collaboration_details || null,
+                    status || 'published', flag_reason || null];
 
             const stmt = siteDb.prepare(`
                 UPDATE songs SET
@@ -1196,16 +1120,9 @@ async function queryAcrossSites(build) {
                     stat_share = COALESCE(?, stat_share),
                     stat_like = COALESCE(?, stat_like),
                     snapshot_synced_at = COALESCE(?, snapshot_synced_at),
-                    is_masterpiece = ?,
-                    is_national_team = ?,
-                    is_gods_descend = ?,
-                    is_legend = ?,
-                    special_tags = ?,
-                    collaboration_details = ?,
-                    status = ?,
-                    flag_reason = ?,
+                    ${metadata},
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
+                WHERE id = ?${songImport ? " AND status != 'deleted'" : ''}
             `);
             const result = await stmt.bind(
                 title ?? null,
@@ -1225,14 +1142,7 @@ async function queryAcrossSites(build) {
                 stats?.share ?? null,
                 stats?.like ?? null,
                 isSnapshotRefresh ? new Date().toISOString() : null,
-                is_masterpiece || 0,
-                is_national_team || 0,
-                is_gods_descend || 0,
-                is_legend || 0,
-                special_tags ? JSON.stringify(special_tags) : null,
-                collaboration_details || null,
-                status || 'published',
-                flag_reason || null,
+                ...values,
                 id
             ).run();
 
@@ -1243,7 +1153,7 @@ async function queryAcrossSites(build) {
             ctx.waitUntil(logAuditEvent(env, {
                 eventType: 'update', actorAdminId: isAdmin.sub, actorUsername: isAdmin.username,
                 targetTable: 'songs', targetId: Number(id),
-                summary: { title: title ?? null, status: status || 'published' },
+                summary: songImport ? { action: 'import_snapshot' } : { title: title ?? null, status: status || 'published' },
                 request,
             }));
 
@@ -1867,18 +1777,20 @@ async function queryAcrossSites(build) {
         }
 
         try {
-            const user = await env.DB.prepare('SELECT id, password_hash FROM users WHERE id = ?').bind(userId).first();
+            const user = await env.DB.prepare('SELECT id, password_hash, auth_version FROM users WHERE id = ?').bind(userId).first();
             if (!user) return jsonResponse({ error: '用户不存在' }, 404);
 
             const passwordOk = await verifyPassword(currentPassword, user.password_hash);
             if (!passwordOk) return jsonResponse({ error: '当前密码不正确' }, 401);
 
             const passwordHash = await hashPassword(newPassword);
-            await env.DB.prepare(
-                'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-            ).bind(passwordHash, userId).run();
-
-            return jsonResponse({ success: true, message: '密码已更新' });
+            const updated = await env.DB.prepare(`
+                UPDATE users SET password_hash = ?, auth_version = auth_version + 1, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND auth_version = ? AND deleted_at IS NULL
+                RETURNING id, username, display_name, auth_version
+            `).bind(passwordHash, userId, user.auth_version).first();
+            if (!updated) return authJson({ error: '账号已变更，请重新登录' }, 409);
+            return authJson({ ...await userSession(env, updated, 'password'), message: '密码已更新' });
         } catch (error) {
             console.error('❌ PUT /api/user/password 错误:', error.message);
             return jsonResponse({ error: '修改密码失败' }, 500);
@@ -1906,10 +1818,11 @@ async function queryAcrossSites(build) {
             const passwordOk = await verifyPassword(password, user.password_hash);
             if (!passwordOk) return jsonResponse({ error: '密码不正确' }, 401);
 
-            await env.DB.prepare(`
+            await env.DB.batch([
+                env.DB.prepare(`
                 UPDATE users
                 SET username = ?, display_name = ?, email = ?, password_hash = ?,
-                    avatar_url = NULL, bio = NULL, deleted_at = CURRENT_TIMESTAMP,
+                    avatar_url = NULL, bio = NULL, deleted_at = CURRENT_TIMESTAMP, auth_version = auth_version + 1,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             `).bind(
@@ -1918,7 +1831,11 @@ async function queryAcrossSites(build) {
                 `deleted_${userId}@deleted.invalid`,
                 'deleted',
                 userId
-            ).run();
+                ),
+                env.DB.prepare('DELETE FROM auth_totp WHERE user_id = ?').bind(userId),
+                env.DB.prepare('DELETE FROM auth_passkeys WHERE user_id = ?').bind(userId),
+                env.DB.prepare('DELETE FROM auth_recovery_codes WHERE user_id = ?').bind(userId),
+            ]);
 
             return jsonResponse({ success: true, message: '账号已注销' });
         } catch (error) {
@@ -1988,7 +1905,7 @@ async function queryAcrossSites(build) {
 
     // ===== 同人投稿（新版：使用 images 数组） =====
     if (path === '/api/contributions/fanart' && method === 'POST') {
-        const payload = await getAuthenticatedUser(request, env, 'user');
+        const payload = await getAuthenticatedUser(request, env);
         let userId = payload?.sub || null;
         let username = null;
         if (payload) username = payload.display_name;
@@ -2661,8 +2578,7 @@ async function queryAcrossSites(build) {
             const comment = await siteDb.prepare('SELECT user_id FROM comments WHERE id = ?').bind(id).first();
             if (!comment) return jsonResponse({ error: '评论不存在' }, 404);
 
-            const isAdminUser = await getAuthenticatedUser(request, env, 'admin');
-            if (comment.user_id !== userId && !isAdminUser) {
+            if (comment.user_id !== userId && !adminHasPermission(await readAdminSession(request, env), 'review')) {
                 return jsonResponse({ error: '无权删除' }, 403);
             }
 
@@ -3020,19 +2936,6 @@ async function queryAcrossSites(build) {
 // ============================================================
 // 工具函数
 // ============================================================
-async function verifyTurnstileToken(token, env) {
-    const formData = new FormData();
-    formData.append('secret', env.TURNSTILE_SECRET);
-    formData.append('response', token);
-
-    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-        method: 'POST',
-        body: formData,
-    });
-
-    return response.json();
-}
-
 async function sendEmail(to, subject, html, env) {
     const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -3053,40 +2956,6 @@ async function sendEmail(to, subject, html, env) {
         throw new Error(error);
     }
     return res.json();
-}
-
-function base64UrlEncodeBytes(bytes) {
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
-    }
-    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlEncodeString(str) {
-    return base64UrlEncodeBytes(new TextEncoder().encode(str));
-}
-
-function base64UrlDecodeToBytes(str) {
-    str = str.replace(/-/g, '+').replace(/_/g, '/');
-    while (str.length % 4) str += '=';
-    const binary = atob(str);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-}
-
-function base64UrlDecodeToString(str) {
-    return new TextDecoder().decode(base64UrlDecodeToBytes(str));
-}
-
-function encodeBase64(bytes) {
-    if (typeof bytes.toBase64 === 'function') {
-        return bytes.toBase64();
-    }
-    return base64UrlEncodeBytes(bytes).replace(/-/g, '+').replace(/_/g, '/');
 }
 
 function decodeBase64ToBytes(str) {
@@ -3124,72 +2993,8 @@ function validateCoverBase64(raw) {
     return { ok: true };
 }
 
-async function importHmacKey(env, secret = env.TOKEN_SECRET) {
-    return crypto.subtle.importKey(
-        'raw',
-        new TextEncoder().encode(secret),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign', 'verify']
-    );
-}
-
-async function signToken(payload, env, secret = env.TOKEN_SECRET) {
-    const payloadPart = base64UrlEncodeString(JSON.stringify(payload));
-    const key = await importHmacKey(env, secret);
-    const signatureBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadPart));
-    const signaturePart = base64UrlEncodeBytes(new Uint8Array(signatureBuf));
-    return `${payloadPart}.${signaturePart}`;
-}
-
-async function getAuthenticatedUser(request, env, expectedRole) {
-    const authorization = request.headers.get('Authorization') || '';
-    let token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
-
-    if (!token) {
-        const cookie = request.headers.get('Cookie') || '';
-        const authCookie = cookie.split(';').map(part => part.trim()).find(part => part.startsWith('authToken='));
-        if (authCookie) {
-            try {
-                token = decodeURIComponent(authCookie.slice('authToken='.length));
-            } catch {
-                token = '';
-            }
-        }
-    }
-
-    if (!token) return null;
-    const payload = await verifyToken(token, env);
-    if (payload?.role !== expectedRole) return null;
-    if (expectedRole === 'user') {
-        const user = await env.DB.prepare(`
-            SELECT u.username, COALESCE(u.display_name, u.username) AS display_name, s.active, u.deleted_at
-            FROM users u LEFT JOIN scim_user_state s ON s.user_id = u.id WHERE u.id = ?
-        `).bind(payload.sub).first();
-        if (!user || user.active === 0 || user.deleted_at) return null;
-        return { ...payload, username: user.username, display_name: user.display_name };
-    }
-
-    // 管理员：每次请求回查账号，删除账号或调整权限可以立即生效（不必等 token 过期）
-    if (expectedRole === 'admin') {
-        const row = await env.DB.prepare(
-            'SELECT id, username, role, permissions FROM admins WHERE id = ?'
-        ).bind(payload.sub).first();
-        if (!row) return null;
-        return {
-            sub: payload.sub,
-            exp: payload.exp,
-            username: row.username,
-            role: normalizeAdminRole(row.role),
-            permissions: parseAdminPermissions(row.permissions),
-        };
-    }
-
-    return payload;
-}
-
 async function getAuthenticatedUserId(request, env) {
-    const payload = await getAuthenticatedUser(request, env, 'user');
+    const payload = await getAuthenticatedUser(request, env);
     return payload?.sub || null;
 }
 
@@ -3204,65 +3009,6 @@ async function suggestAvailableUsername(db, user) {
     }
     throw new Error('无法生成可用用户名');
 }
-
-async function verifyToken(token, env) {
-    try {
-        if (!env.TOKEN_SECRET) return false;
-
-        const parts = token.split('.');
-        if (parts.length !== 2) return false;
-        const [payloadPart, signaturePart] = parts;
-
-        const key = await importHmacKey(env);
-        const signatureBytes = base64UrlDecodeToBytes(signaturePart);
-        const payloadBytes = new TextEncoder().encode(payloadPart);
-
-        const valid = await crypto.subtle.verify('HMAC', key, signatureBytes, payloadBytes);
-        if (!valid) return false;
-
-        const payload = JSON.parse(base64UrlDecodeToString(payloadPart));
-        if (!(payload.exp > Date.now())) return false;
-        return payload;
-    } catch {
-        return false;
-    }
-}
-
-const PBKDF2_ITERATIONS = 50_000;
-
-async function hashPassword(password, iterations = PBKDF2_ITERATIONS) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const keyMaterial = await crypto.subtle.importKey(
-        'raw', new TextEncoder().encode(password), { name: 'PBKDF2' }, false, ['deriveBits']
-    );
-    const derivedBits = await crypto.subtle.deriveBits(
-        { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, keyMaterial, 256
-    );
-    return `pbkdf2-sha256$${iterations}$${encodeBase64(salt)}$${encodeBase64(new Uint8Array(derivedBits))}`;
-}
-
-async function verifyPassword(password, encoded) {
-    try {
-        const [algo, iterStr, saltB64, hashB64] = encoded.split('$');
-        if (algo !== 'pbkdf2-sha256') return false;
-        const iterations = parseInt(iterStr, 10);
-        const salt = decodeBase64ToBytes(saltB64);
-        const expected = decodeBase64ToBytes(hashB64);
-        const keyMaterial = await crypto.subtle.importKey(
-            'raw', new TextEncoder().encode(password), { name: 'PBKDF2' }, false, ['deriveBits']
-        );
-        const derivedBits = await crypto.subtle.deriveBits(
-            { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, keyMaterial, expected.length * 8
-        );
-        const actual = new Uint8Array(derivedBits);
-        if (actual.length !== expected.length) return false;
-        return crypto.subtle.timingSafeEqual(actual, expected);
-    } catch {
-        return false;
-    }
-}
-
-const DUMMY_PASSWORD_HASH = 'pbkdf2-sha256$50000$5odBT/N538xlVrDF/a45bQ==$UjyWXvGUTYv1q1mx6ejZ+fX0hYR8v1eQFt8nq5eRopU=';
 
 async function logAuditEvent(env, { eventType, actorAdminId = null, actorUsername = null, targetTable = null, targetId = null, summary = null, request }) {
     try {

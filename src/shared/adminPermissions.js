@@ -38,6 +38,8 @@ export const ADMIN_ROUTE_PERMISSIONS = {
   'audit-log': 'audit',
   thanks: 'thanks',
   admins: 'admins',
+  idp: 'idp',
+  security: 'security',
 };
 
 export function normalizeAdminRole(role) {
@@ -67,6 +69,8 @@ export function serializeAdminPermissions(permissions) {
 // 是否拥有某模块权限
 export function adminHasPermission(admin, scope) {
   if (!admin) return false;
+  if (scope === 'idp') return admin.canManageIdp === true;
+  if (scope === 'security') return true;
   if (SUPER_ONLY_PERMISSIONS.includes(scope)) {
     // 仅超级管理员（或旧的全权账号）可以管理管理员账号
     return admin.role === 'super' || admin.permissions === null;

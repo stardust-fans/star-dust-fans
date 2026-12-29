@@ -1,0 +1,102 @@
+.account-form {
+  --field-bg: var(--paper, rgb(8 8 17));
+  --focus: color-mix(in srgb, var(--cobalt) 19%, transparent);
+  --error: #ff929a;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+  color: var(--ink);
+  line-height: 1.55;
+  font-size: .93rem;
+}
+.account-form form, .account-form .auth-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.account-form label, .account-form .field-label {
+  display: grid;
+  gap: 6px;
+  font-size: .88rem;
+  color: var(--ink-soft);
+}
+.account-form input, .account-form textarea {
+  padding: 10px 12px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--ink);
+  background: var(--field-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+}
+.account-form input[autocomplete="one-time-code"] {
+  letter-spacing: .25em;
+  font-variant-numeric: tabular-nums;
+}
+.account-form textarea { min-height: 110px; resize: vertical; }
+.account-form :is(input, textarea):focus {
+  outline: none;
+  border-color: var(--cobalt);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+.account-form button {
+  min-height: 44px;
+  min-width: 0;
+  padding: 9px 14px;
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.account-form button.primary {
+  color: rgb(8 8 17);
+  font-weight: 600;
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+}
+.account-form button.link {
+  padding: 0;
+  min-height: 26px;
+  font-size: .86rem;
+  background: none;
+  color: var(--cobalt);
+  border: none;
+}
+.account-form button:hover:not(:disabled) {
+  border-color: var(--cobalt);
+  background: color-mix(in srgb, var(--cobalt) 9%, transparent);
+}
+.account-form button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cobalt) 85%, white);
+}
+.account-form button.link:hover:not(:disabled) { text-decoration: underline; background: none; }
+.account-form button:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+.account-form button:disabled { opacity: .55; cursor: not-allowed; }
+.account-form .auth-hint, .account-form .auth-error {
+  font-size: .85rem;
+  line-height: 1.65;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+.account-form .auth-error { color: var(--error); }
+.account-form .auth-progress { height: 3px; margin: -5px 0; overflow: hidden; }
+.account-form[aria-busy="true"] .auth-progress::before {
+  display: block;
+  width: 45%;
+  height: 100%;
+  background: var(--cobalt);
+  content: "";
+  animation: auth-progress 1.15s ease-in-out infinite alternate;
+}
+@keyframes auth-progress { to { transform: translateX(125%); } }
+@media (prefers-reduced-motion: reduce) {
+  .account-form[aria-busy="true"] .auth-progress::before { width: 100%; animation: none; }
+}

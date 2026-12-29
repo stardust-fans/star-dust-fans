@@ -12,6 +12,7 @@ async function request(path, options = {}) {
 
 beforeAll(() => {
   env.TOKEN_SECRET = "username-policy-test-secret";
+  env.TURNSTILE_SECRET = "registration-test-secret";
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -42,7 +43,7 @@ describe("shared username policy", () => {
   });
 
   it("registers a lowercase handle and Chinese display name, then signs in by email", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: true }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: true, hostname: "localhost", action: "register" }));
     const registration = await request("/api/register", {
       method: "POST",
       body: JSON.stringify({
@@ -111,7 +112,7 @@ describe("shared username policy", () => {
   });
 
   it("suggests a free fallback when stripping characters collides with another handle", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: true }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: true, hostname: "localhost", action: "register" }));
     for (const [username, email] of [["takenone", "taken@example.test"], ["legacyone", "legacy@example.test"]]) {
       expect((await request("/api/register", {
         method: "POST",
@@ -139,7 +140,7 @@ describe("shared username policy", () => {
   });
 
   it("accepts an email-shaped legacy username and does not publish it after rename", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: true }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: true, hostname: "localhost", action: "register" }));
     const registration = await request("/api/register", {
       method: "POST",
       body: JSON.stringify({ username: "legacy_mail", email: "registered@example.test", password: "password123", "cf-turnstile-response": "test" }),

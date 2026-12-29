@@ -34,6 +34,7 @@
           v-model="form.email"
           type="email"
           placeholder="请输入邮箱"
+          maxlength="254"
           required
           :disabled="isLoading"
         />
@@ -45,23 +46,17 @@
           id="password"
           v-model="form.password"
           type="password"
-          placeholder="请输入密码（至少6位）"
+          placeholder="请输入密码（6–128 位）"
           required
           minlength="6"
+          maxlength="128"
           :disabled="isLoading"
         />
       </div>
 
-      <div
-        class="cf-turnstile"
-        :data-sitekey="siteKey"
-        data-action="register"
-        data-callback="onTurnstileSuccess"
-        data-error-callback="onTurnstileError"
-        data-expired-callback="onTurnstileExpired"
-      ></div>
+      <TurnstileWidget :key="turnstileKey" v-model="turnstileToken" action="register" />
 
-      <button type="submit" class="btn-submit" :disabled="isLoading || !isTurnstileVerified">
+      <button type="submit" class="btn-submit" :disabled="isLoading || !turnstileToken">
         {{ isLoading ? '注册中...' : '下一步' }}
       </button>
 
@@ -106,7 +101,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
+import TurnstileWidget from '../../shared/TurnstileWidget.vue';
 import { useRouter } from 'vue-router';
 import { useRegister } from '../composables/useRegister.js';
 import { useLogin } from '../composables/useLogin.js';
@@ -118,8 +114,6 @@ import {
   normalizeDisplayName,
   normalizeUsername,
 } from '../../shared/username.js';
-
-const siteKey = '0x4AAAAAAEU2b5YYBVephRaH';
 
 const router = useRouter();
 const { register, isLoading } = useRegister();
@@ -142,27 +136,9 @@ const profile = ref({
 // 注册成功后用于展示 fallback 提示
 const registeredUsername = ref('');
 
-const isTurnstileVerified = ref(false);
-const turnstileToken = ref(null);
+const turnstileToken = ref('');
+const turnstileKey = ref(0);
 const errorMessage = ref('');
-
-window.onTurnstileSuccess = function (token) {
-  isTurnstileVerified.value = true;
-  turnstileToken.value = token;
-  errorMessage.value = '';
-};
-
-window.onTurnstileError = function () {
-  isTurnstileVerified.value = false;
-  turnstileToken.value = null;
-  errorMessage.value = '人机验证失败，请刷新页面重试';
-};
-
-window.onTurnstileExpired = function () {
-  isTurnstileVerified.value = false;
-  turnstileToken.value = null;
-  errorMessage.value = '验证已过期，请重新验证';
-};
 
 // ============ Step 1：注册 + 自动登录 ============
 async function handleRegister() {
@@ -171,7 +147,7 @@ async function handleRegister() {
     errorMessage.value = '用户名需为 2–32 位字母、数字、下划线或短横线';
     return;
   }
-  if (!isTurnstileVerified.value) {
+  if (!turnstileToken.value) {
     errorMessage.value = '请完成人机验证';
     return;
   }
@@ -185,19 +161,13 @@ async function handleRegister() {
       'cf-turnstile-response': turnstileToken.value,
     });
 
-    // 2. 注册成功后立即登录，拿到 token 存进 localStorage
-    //    这样 Step 2 调 /user/profile 时 fetchAPI 才能带上 Authorization
     try {
-      const loginData = await login({
-        username,
-        password: form.value.password,
-      });
-      if (loginData?.token) {
-        localStorage.setItem('authToken', loginData.token);
-      }
-    } catch (loginErr) {
-      // 登录失败也允许继续（用户可以去登录页手动登录）
-      console.warn('注册后自动登录失败：', loginErr?.message);
+      const loginData = await login({ username, password: form.value.password });
+      if (!loginData?.token || !loginData?.user) throw new Error('登录未完成');
+    } catch {
+      showToast('注册成功，请登录后完善资料', 'info');
+      router.push('/login');
+      return;
     }
 
     registeredUsername.value = username;
@@ -205,9 +175,8 @@ async function handleRegister() {
     step.value = 2;
   } catch (err) {
     errorMessage.value = err.message || '注册失败，请稍后重试';
-    if (window.turnstile) window.turnstile.reset();
-    isTurnstileVerified.value = false;
-    turnstileToken.value = null;
+    turnstileToken.value = '';
+    turnstileKey.value++;
   }
 }
 
@@ -241,15 +210,6 @@ function handleSkip() {
   router.push('/');
 }
 
-onMounted(() => {
-  if (!window.turnstile) {
-    const script = document.createElement('script');
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
-    script.async = true;
-    script.defer = true;
-    document.head.appendChild(script);
-  }
-});
 </script>
 
 <style scoped>
@@ -261,7 +221,7 @@ onMounted(() => {
 }
 
 .required {
-  color: #ff6b6b;
+  color: rgb(255, 107, 107);
   margin-left: 2px;
 }
 

@@ -1,21 +1,21 @@
 import { API_BASE } from '../../shared/api.js';
+import { adminSite } from '../site.js';
 import { useAdminAuth } from './useAdminAuth.js';
 
-// /api/admin/* 请求封装：自动附加 Authorization，401 时自动登出
+// /api/admin/* 请求封装
 export function useAdminApi() {
-    const { token, logout } = useAdminAuth();
+    const { expire } = useAdminAuth();
 
     async function adminFetch(path, options = {}) {
-        const headers = { ...(options.headers || {}) };
-        headers['Authorization'] = `Bearer ${token.value}`;
+        const headers = { ...options.headers, 'X-Admin-Site': adminSite.key };
         if (options.body && !headers['Content-Type']) {
             headers['Content-Type'] = 'application/json';
         }
 
-        const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+        const res = await fetch(`${API_BASE}${path}`, { ...options, headers, credentials: 'same-origin' });
 
         if (res.status === 401) {
-            logout();
+            expire();
             throw new Error('登录已过期，请重新登录');
         }
 

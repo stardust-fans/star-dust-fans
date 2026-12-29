@@ -1,4 +1,4 @@
-:root {
+.idp-page {
   --idp-bg: #080914;
   --idp-panel: #0e1020;
   --idp-panel-raised: #12152a;
@@ -16,109 +16,14 @@
   --idp-display: 'Fraunces', 'Noto Serif SC', serif;
 }
 
-* {
-  box-sizing: border-box;
-}
-
-html,
-body {
-  min-height: 100%;
-}
-
-body {
-  margin: 0;
-  background: #080914;
-  color: var(--idp-ink);
-  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-
-button,
-input,
-select,
-textarea {
-  font: inherit;
-}
-
-a {
-  color: var(--idp-blue);
-  text-decoration: none;
-}
-
-a:hover {
-  color: #fff;
-}
-
-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
 .idp-page {
-  min-height: 100vh;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background:
     radial-gradient(circle at 12% -5%, rgba(118, 114, 255, 0.16), transparent 34rem),
     radial-gradient(circle at 92% 8%, rgba(231, 200, 119, 0.07), transparent 30rem),
     var(--idp-bg);
-}
-
-.idp-topbar {
-  width: min(1180px, calc(100% - 40px));
-  margin: 0 auto;
-  padding: 26px 0 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-}
-
-.idp-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--idp-ink);
-}
-
-.idp-brand:hover {
-  color: #fff;
-}
-
-.idp-brand img {
-  width: 40px;
-  height: 40px;
-  object-fit: contain;
-}
-
-.idp-brand span {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.idp-brand small {
-  color: var(--idp-muted);
-  font-size: 0.62rem;
-  letter-spacing: 0.18em;
-}
-
-.idp-brand strong {
-  font-family: var(--idp-display);
-  font-size: 1.05rem;
-  font-weight: 500;
-}
-
-.idp-topnav {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 18px;
-  font-size: 0.82rem;
-}
-
-.idp-topnav > a {
-  color: var(--idp-soft);
 }
 
 .idp-main {
@@ -135,102 +40,6 @@ code {
   letter-spacing: 0.2em;
   font-weight: 600;
 }
-
-.idp-boot {
-  min-height: 52vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  color: var(--idp-soft);
-  font-size: 0.92rem;
-}
-
-/* ===== 登录 ===== */
-
-.idp-login {
-  min-height: 62vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 28px 0;
-}
-
-.idp-login-card {
-  width: min(480px, 100%);
-  padding: 40px;
-  border: 1px solid var(--idp-line);
-  border-radius: var(--idp-radius);
-  background:
-    linear-gradient(155deg, rgba(153, 153, 255, 0.08), transparent 42%),
-    var(--idp-panel);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
-}
-
-.idp-login-card h1 {
-  margin: 12px 0 12px;
-  font-family: var(--idp-display);
-  font-size: 2rem;
-  font-weight: 500;
-}
-
-.idp-leadin {
-  margin: 0 0 28px;
-  color: var(--idp-soft);
-  font-size: 0.9rem;
-  line-height: 1.8;
-}
-
-.idp-login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.idp-login-methods {
-  display: flex;
-  gap: 4px;
-  margin: 0 0 20px;
-  padding: 4px;
-  border: 1px solid var(--idp-line);
-  border-radius: 8px;
-  background: rgba(7, 8, 18, 0.5);
-}
-
-.idp-login-method {
-  flex: 1;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--idp-muted);
-  font-size: 0.76rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.idp-login-method:hover:not(:disabled) {
-  color: var(--idp-soft);
-}
-
-.idp-login-method.active {
-  background: rgba(153, 153, 255, 0.16);
-  color: #fff;
-}
-
-.idp-login-method:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.idp-login-back {
-  display: inline-block;
-  margin-top: 22px;
-  color: var(--idp-muted);
-  font-size: 0.8rem;
-}
-
-/* ===== 通用控件 ===== */
 
 .idp-field {
   display: flex;
@@ -818,77 +627,6 @@ code {
   border-bottom-color: var(--idp-blue);
 }
 
-.gpg-login-card {
-  width: min(560px, 100%);
-}
-
-.idp-login-identity {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  margin: 0 0 18px;
-  color: var(--idp-soft);
-  font-size: 0.8rem;
-}
-
-.idp-login-identity > span {
-  color: var(--idp-muted);
-  font-size: 0.72rem;
-}
-
-.idp-gpg-step {
-  margin-bottom: 20px;
-}
-
-.idp-gpg-step .idp-kicker {
-  display: block;
-  margin-bottom: 8px;
-}
-
-.idp-challenge-box {
-  margin: 0 0 12px;
-  padding: 13px 14px;
-  max-height: 220px;
-  overflow: auto;
-  border: 1px solid var(--idp-line-strong);
-  border-radius: 8px;
-  background: rgba(7, 8, 18, 0.72);
-  color: var(--idp-soft);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.7rem;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-
-.idp-challenge-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.idp-gpg-instructions p {
-  margin: 0 0 6px;
-  color: var(--idp-muted);
-  font-size: 0.74rem;
-  line-height: 1.65;
-}
-
-.idp-gpg-instructions code {
-  display: block;
-  margin: 0 0 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--idp-line);
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.2);
-  color: var(--idp-soft);
-  font-size: 0.72rem;
-  overflow-wrap: anywhere;
-}
-
 .idp-admin-panel .idp-notice {
   margin-bottom: 20px;
 }
@@ -1214,49 +952,9 @@ code {
   color: var(--idp-gold);
 }
 
-/* ===== Toast ===== */
-
-.idp-toast {
-  position: fixed;
-  right: 22px;
-  bottom: 22px;
-  z-index: 1000;
-  max-width: min(420px, calc(100vw - 44px));
-  padding: 11px 16px;
-  border: 1px solid var(--idp-line-strong);
-  border-radius: 8px;
-  background: #171a31;
-  color: var(--idp-ink);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
-  font-size: 0.8rem;
-  line-height: 1.6;
-}
-
-.idp-toast.success {
-  border-color: rgba(103, 216, 153, 0.35);
-  color: #b6f0cf;
-}
-
-.idp-toast.error {
-  border-color: rgba(255, 125, 139, 0.35);
-  color: #ffb3bb;
-}
-
 @media (max-width: 820px) {
-  .idp-topbar,
   .idp-main {
     width: min(100% - 28px, 1180px);
-  }
-
-  .idp-topbar {
-    align-items: flex-start;
-    flex-direction: column;
-    padding-top: 20px;
-  }
-
-  .idp-topnav {
-    justify-content: flex-start;
-    gap: 14px;
   }
 
   .idp-hero {
@@ -1318,14 +1016,6 @@ code {
 }
 
 @media (max-width: 520px) {
-  .idp-login-card {
-    padding: 28px 22px;
-  }
-
-  .idp-topnav {
-    font-size: 0.78rem;
-  }
-
   .idp-banner {
     flex-direction: column;
   }
@@ -1339,3 +1029,8 @@ code {
     flex-basis: auto;
   }
 }
+
+.idp-page { color: var(--idp-ink); font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+:where(.idp-page) :where(button, input, select, textarea) { font: inherit; }
+.idp-page a { color: var(--idp-blue); text-decoration: none; }
+.idp-page code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

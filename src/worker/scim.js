@@ -186,8 +186,8 @@ async function createUser(request, env, url) {
   }
   const userId = result.meta?.last_row_id;
   await env.DB.prepare(
-    "INSERT INTO scim_user_state (user_id, external_id, active, version, updated_at) VALUES (?, ?, 1, 1, ?)",
-  ).bind(userId, optionalString(body.externalId, 256), now).run();
+    "INSERT INTO scim_user_state (user_id, external_id, active, version, updated_at) VALUES (?, ?, ?, 1, ?)",
+  ).bind(userId, optionalString(body.externalId, 256), body.active === false ? 0 : 1, now).run();
   const row = await loadUser(env, String(userId));
   return scimJson(userResource(row, url, url.searchParams), 201, etagFor(row.version), {
     Location: new URL(`/scim/v2/Users/${encodeURIComponent(String(userId))}`, url).toString(),
@@ -224,12 +224,10 @@ async function deleteUser(request, env, url, id) {
   const current = await loadUser(env, id);
   if (!current) throw new ScimError(404, "SCIM user was not found");
   enforceIfMatch(request, current.version);
-  const now = Math.floor(Date.now() / 1000);
-  await env.DB.prepare("INSERT OR IGNORE INTO scim_user_state (user_id, external_id, active, version, updated_at) VALUES (?, ?, 1, 1, ?)").bind(current.id, current.external_id || null, now).run();
-  const result = await env.DB.prepare(
-    "UPDATE scim_user_state SET active = 0, version = version + 1, updated_at = ? WHERE user_id = ? AND version = ?",
-  ).bind(now, current.id, current.version).run();
-  if (result.meta?.changes !== 1) throw new ScimError(412, "The SCIM user changed while this request was in progress");
+  await updateUser(env, current, {
+    username: current.username, displayName: current.display_name, email: current.email,
+    active: false, externalId: current.external_id,
+  });
   return new Response(null, { status: 204, headers: scimHeaders(etagFor(current.version + 1)) });
 }
 
@@ -342,17 +340,25 @@ async function loadGroup(env, id) {
 async function updateUser(env, current, input) {
   const now = Math.floor(Date.now() / 1000);
   try {
-    const result = await env.DB.prepare(
-      "UPDATE users SET username = ?, display_name = ?, email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).bind(input.username, input.displayName, input.email, current.id).run();
-    if (result.meta?.changes !== 1) throw new ScimError(404, "SCIM user was not found");
-    const state = await env.DB.prepare(
-      `INSERT INTO scim_user_state (user_id, external_id, active, version, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET external_id = excluded.external_id, active = excluded.active,
-       version = scim_user_state.version + 1, updated_at = excluded.updated_at`,
-    ).bind(current.id, input.externalId || null, input.active ? 1 : 0, current.version, now).run();
-    if (state.meta?.changes !== 1) throw new ScimError(500, "SCIM user state could not be saved");
+    const active = input.active ? 1 : 0;
+    const [, user, state] = await env.DB.batch([
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO scim_user_state (user_id, active, version, updated_at) VALUES (?, 1, 1, ?)",
+      ).bind(current.id, now),
+      env.DB.prepare(
+        `UPDATE users SET username = ?, display_name = ?, email = ?, updated_at = CURRENT_TIMESTAMP,
+           auth_version = auth_version + ?
+         WHERE id = ? AND EXISTS (SELECT 1 FROM scim_user_state WHERE user_id = ? AND version = ?)`,
+      ).bind(input.username, input.displayName, input.email, Number(active !== current.active),
+        current.id, current.id, current.version),
+      env.DB.prepare(
+        `UPDATE scim_user_state SET external_id = ?, active = ?, version = version + 1, updated_at = ?
+         WHERE user_id = ? AND version = ?`,
+      ).bind(input.externalId || null, active, now, current.id, current.version),
+    ]);
+    if (user.meta?.changes !== 1 || state.meta?.changes !== 1) {
+      throw new ScimError(412, "The SCIM user changed while this request was in progress");
+    }
   } catch (error) {
     if (error instanceof ScimError) throw error;
     throw new ScimError(409, "A user with the same userName or email already exists", "uniqueness");

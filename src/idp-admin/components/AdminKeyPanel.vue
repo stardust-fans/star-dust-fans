@@ -5,7 +5,7 @@
         <span class="idp-kicker">TRUSTED ADMINISTRATORS</span>
         <h1>管理员 GPG</h1>
         <p>
-          GPG 公钥绑定到现有站点管理员账号，作为 IdP 面板的准入条件。管理员可以用主密钥签名登录，也可以使用现有站点管理员密码作为备用登录；站点后台的密码登录不受影响。
+          绑定 GPG 公钥会授予身份服务管理权限。登录时可用密码和主密钥签名完成双重验证。
         </p>
       </div>
       <div class="idp-hero-actions">
@@ -24,7 +24,7 @@
     <div class="idp-notice warning">
       <i class="fas fa-shield-halved"></i>
       <span>
-        替换或移除 GPG 公钥会立即注销对应管理员已有的 IdP 面板会话；至少需要保留一个已绑定 GPG 公钥的管理员。
+        至少需要保留一个已绑定 GPG 公钥的管理员。
       </span>
     </div>
 
@@ -32,7 +32,7 @@
       <div class="idp-panel-head">
         <div>
           <h2>站点管理员 <span class="idp-count">{{ admins.length }}</span></h2>
-          <p>给其他管理员添加 GPG 公钥后，他们即可使用自己的用户名和 GPG 私钥登录 IdP 面板。</p>
+          <p>替换或移除公钥后，该账号的后台会话将失效。</p>
         </div>
       </div>
 
@@ -103,7 +103,7 @@
               <span>{{ formatTimestamp(admin.gpg_key_updated_at) }}</span>
             </div>
           </div>
-          <p v-else class="idp-muted idp-admin-unbound">尚未绑定 GPG 公钥，暂时无法登录 IdP 面板。</p>
+          <p v-else class="idp-muted idp-admin-unbound">尚未绑定 GPG 公钥。</p>
         </article>
       </div>
     </section>
@@ -145,7 +145,7 @@ async function request(path, options = {}) {
     return await idpRequest(path, options);
   } catch (error) {
     if (error.status === 401) {
-      emit('unauthorized', '登录会话已失效，请重新使用 GPG 登录。');
+      emit('unauthorized', '登录会话已失效，请重新登录。');
     }
     throw error;
   }
@@ -201,7 +201,7 @@ async function submitKey(publicKey) {
     const isSelf = admin.id === props.viewer?.id;
     modalAdmin.value = null;
     if (isSelf) {
-      emit('session-revoked', 'GPG 公钥已更新，请使用新公钥重新登录。');
+      emit('session-revoked', 'GPG 公钥已更新，请重新登录。');
       return;
     }
     emitToast('GPG 公钥已更新', 'success');
@@ -217,14 +217,14 @@ async function removeKey(admin) {
   if (actionBusy.value || cannotRemove(admin)) return;
   const self = admin.id === props.viewer?.id;
   const message = self
-    ? `移除当前管理员「${admin.username}」的 GPG 公钥？当前 IdP 面板会话会立即失效，之后需要其他管理员重新为你绑定。`
-    : `移除「${admin.username}」的 GPG 公钥？该管理员将无法登录 IdP 面板，已有会话会立即失效。`;
+    ? `移除当前管理员「${admin.username}」的 GPG 公钥？当前会话会立即失效。`
+    : `移除「${admin.username}」的 GPG 公钥？该管理员的现有会话会立即失效。`;
   if (!confirm(message)) return;
   actionBusy.value = true;
   try {
     await request(`/admins/${admin.id}/gpg`, { method: 'DELETE' });
     if (self) {
-      emit('session-revoked', '当前管理员的 GPG 公钥已移除，现有 IdP 面板会话已失效。');
+      emit('session-revoked', 'GPG 公钥已移除，请重新登录。');
       return;
     }
     emitToast('GPG 公钥已移除', 'info');

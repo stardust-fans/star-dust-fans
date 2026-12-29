@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """本机 B 站抓取 + 直接提交到本站后台的 CLI 工具。
 
-背景：B 站接口会拦截本项目 Cloudflare Workers 的服务器出口（见 agents/decisions.md），
-后台"添加歌曲"已改为纯手动录入。这个工具跑在本机（不受那个封锁影响），批量抓取后直接
-用后台管理员账号调用 /api/admin/songs 提交，替代一首首手动打开浏览器录入。
+使用管理员在个人安全页签发的歌曲导入令牌，支持批量新增和更新歌曲。
 
 依赖：requests
 
 用法：
-    python3 tool/bili_cli.py configure                      # 交互式配置站点地址与管理员账号密码
+    python3 tool/bili_cli.py configure                      # 交互式配置站点地址与歌曲导入令牌
     python3 tool/bili_cli.py add --bvid BV1xxx BV1yyy        # 按 BV 号添加
     python3 tool/bili_cli.py add --search "星尘 原创"          # 按关键词搜索添加
     python3 tool/bili_cli.py add --search "诗岸 原创" --singer 诗岸  # 切换目标歌姬/过滤策略
@@ -303,27 +301,21 @@ def should_keep_title(title, raw_tags="", exclude_re=None, typename="", typeid=N
 # ===== 配置 =====
 
 def load_config():
-    if not CONFIG_PATH.exists():
-        print("❌ 尚未配置，先运行: python3 tool/bili_cli.py configure", file=sys.stderr)
-        sys.exit(1)
-    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    config["site_url"] = os.environ.get("BILI_CLI_SITE_URL", config.get("site_url", ""))
-    config["username"] = os.environ.get("BILI_CLI_USERNAME", config.get("username", ""))
-    config["password"] = os.environ.get("BILI_CLI_PASSWORD", config.get("password", ""))
-    return config
+    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+    site_url = os.environ.get("BILI_CLI_SITE_URL", config.get("site_url", "https://stardustinfinity.top"))
+    token = os.environ.get("BILI_CLI_TOKEN", config.get("token", ""))
+    if not token:
+        sys.exit("请在后台「个人安全」签发歌曲导入令牌，再运行 python3 tool/bili_cli.py configure")
+    return {"site_url": site_url.rstrip("/"), "token": token}
 
 
 def cmd_configure(_args):
-    print("配置本地 CLI 工具（写入 tool/.bili_cli_config.json，已在 .gitignore，不会被提交）\n")
     default_url = "https://stardustinfinity.top"
     site_url = input(f"站点地址 [{default_url}]: ").strip() or default_url
-    username = input("管理员用户名: ").strip()
-    password = getpass.getpass("管理员密码（不会回显）: ")
-    if not username or not password:
-        print("❌ 用户名和密码不能为空", file=sys.stderr)
-        sys.exit(1)
-
-    config = {"site_url": site_url.rstrip("/"), "username": username, "password": password}
+    token = getpass.getpass("歌曲导入令牌（不会回显）: ").strip()
+    if not re.fullmatch(r"sdi_[A-Za-z0-9_-]{43}", token):
+        sys.exit("请从后台「个人安全」复制完整的歌曲导入令牌")
+    config = {"site_url": site_url.rstrip("/"), "token": token}
     CONFIG_PATH.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
     os.chmod(CONFIG_PATH, 0o600)
     print(f"\n✅ 已写入 {CONFIG_PATH}")
@@ -588,33 +580,28 @@ def compute_tiers(view_count):
 # ===== 本站后台 API =====
 
 class SiteClient:
-    def __init__(self, base_url, username, password):
+    def __init__(self, base_url, token):
         self.base_url = base_url.rstrip("/")
-        self.username = username
-        self.password = password
-        self.token = None
+        self.token = token
 
-    def login(self):
-        r = requests.post(f"{self.base_url}/api/admin/verify",
-                           json={"username": self.username, "password": self.password}, timeout=15)
-        data = r.json()
-        if not data.get("success"):
-            raise RuntimeError(f"登录失败: {data.get('error', '未知错误')}")
-        self.token = data["token"]
+    def verify_access(self):
+        response = requests.get(f"{self.base_url}/api/import/songs", params={"limit": 1},
+                                headers=self._headers(), timeout=15)
+        if response.status_code in (401, 403):
+            sys.exit("歌曲导入令牌已失效或没有歌曲权限，请在后台重新签发")
+        response.raise_for_status()
 
     def _headers(self):
         return {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
 
     def list_songs(self):
         """管理员接口分页拉全部歌曲（含隐藏/标记，排除已删除），避免漏判已存在。"""
-        if not self.token:
-            self.login()
         songs = []
         limit = 1000
         offset = 0
         while True:
             r = requests.get(
-                f"{self.base_url}/api/admin/songs",
+                f"{self.base_url}/api/import/songs",
                 params={"limit": limit, "offset": offset},
                 headers=self._headers(),
                 timeout=30,
@@ -632,13 +619,15 @@ class SiteClient:
         return songs
 
     def create_song(self, payload):
-        r = requests.post(f"{self.base_url}/api/admin/songs", json=payload, headers=self._headers(), timeout=30)
+        r = requests.post(f"{self.base_url}/api/import/songs", json=payload, headers=self._headers(), timeout=30)
         return r.status_code, r.json()
 
     def update_song(self, song_id, payload):
-        r = requests.put(f"{self.base_url}/api/admin/songs/{song_id}", json=payload,
+        r = requests.put(f"{self.base_url}/api/import/songs/{song_id}", json=payload,
                           headers=self._headers(), timeout=30)
         return r.status_code, r.json()
+
+
 def build_add_payload(detail):
     """构建添加歌曲的 payload，直接存 cover_url，不再转 base64"""
     tiers = compute_tiers(detail["stats"]["view"])
@@ -756,9 +745,9 @@ def filter_candidates(todo_bvids, args):
 
 def cmd_add(args):
     config = load_config()
-    client = SiteClient(config["site_url"], config["username"], config["password"])
-    client.login()
-    print(f"✅ 已登录 {config['site_url']}（{config['username']}）")
+    client = SiteClient(config["site_url"], config["token"])
+    client.verify_access()
+    print(f"✅ 已验证歌曲导入权限 {config['site_url']}")
     print(f"⚙️  请求间隔: {args.delay}s，最大重试: {args.max_retries} 次，每批提交: {args.batch} 首，最多爬取: {args.limit} 个")
 
     # ===== 新增：编译 --exclude-regex =====
@@ -860,10 +849,9 @@ def cmd_add(args):
 
 def cmd_update(args):
     config = load_config()
-    client = SiteClient(config["site_url"], config["username"], config["password"])
-    print("🔐 正在登录...")
-    client.login()
-    print(f"✅ 已登录 {config['site_url']}（{config['username']}）")
+    client = SiteClient(config["site_url"], config["token"])
+    client.verify_access()
+    print(f"✅ 已验证歌曲导入权限 {config['site_url']}")
     print(f"⚙️  请求间隔: {args.delay}s，最大重试: {args.max_retries} 次")
 
     # ===== 测试模式：直接处理，不拉取 D1 =====
@@ -963,12 +951,6 @@ def cmd_update(args):
                 "pubdate": detail["pubdate"],
                 "owner": {"name": detail["owner_name"], "mid": detail["owner_mid"], "face": None},
                 "stats": detail["stats"],
-                "special_tags": song.get("special_tags") or [],
-                "collaboration_details": song.get("collaboration_details"),
-                "status": song.get("status", "published"),
-                "flag_reason": None,
-                "is_national_team": song.get("is_national_team", False),
-                "is_gods_descend": song.get("is_gods_descend", False),
                 **tiers,
             }
 
@@ -996,7 +978,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("configure", help="配置站点地址与管理员账号密码").set_defaults(func=cmd_configure)
+    sub.add_parser("configure", help="配置站点地址与歌曲导入令牌").set_defaults(func=cmd_configure)
 
     p_add = sub.add_parser("add", help="发现并添加新歌曲")
     src = p_add.add_mutually_exclusive_group(required=True)

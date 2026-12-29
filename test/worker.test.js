@@ -1,7 +1,10 @@
 import { env, createExecutionContext, waitOnExecutionContext, SELF } from 'cloudflare:test';
 import { describe, it, expect, beforeAll } from 'vitest';
 import worker from '../worker.js';
+import { adminCookie, passwordHash } from './adminSession.js';
 import contentSchema from '../tool/content-schema.sql?raw';
+
+let adminSession;
 
 const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -18,7 +21,7 @@ async function token(payload) {
 beforeAll(async () => {
     env.TOKEN_SECRET = 'test-secret';
     await env.DB.prepare("INSERT OR IGNORE INTO users (id, username, email, password_hash) VALUES (9001, 'test-user', 'test-user@example.com', 'unused')").run();
-    await env.DB.prepare("INSERT OR IGNORE INTO admins (id, username, password_hash) VALUES (9002, 'test-admin', 'unused')").run();
+    adminSession = await adminCookie(9002, 'test-admin');
 });
 
 async function req(path, options = {}) {
@@ -27,15 +30,6 @@ async function req(path, options = {}) {
     const response = await worker.fetch(request, env, ctx);
     await waitOnExecutionContext(ctx);
     return response;
-}
-
-// 与 worker.js 的 hashPassword 输出同一格式：pbkdf2-sha256$迭代$盐$哈希
-async function passwordHash(password, iterations = 50000) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const keyMaterial = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), { name: 'PBKDF2' }, false, ['deriveBits']);
-    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, keyMaterial, 256));
-    const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
-    return `pbkdf2-sha256$${iterations}$${b64(salt)}$${b64(bits)}`;
 }
 
 describe('CORS', () => {
@@ -109,7 +103,7 @@ describe('Song library browsing', () => {
     let adminHeaders;
 
     beforeAll(async () => {
-        adminHeaders = { Authorization: `Bearer ${await token({ sub: 9002, username: 'test-admin', role: 'admin' })}` };
+        adminHeaders = { Cookie: adminSession };
         await env.DB.prepare('DELETE FROM songs').run();
         for (const [id, title, pubdate, views, owner, status] of [
             [9701, '星尘序曲', 100, 300, 'Producer Alpha', 'published'],
@@ -248,17 +242,15 @@ describe('User auth guard', () => {
     });
 
     it('rejects an admin token while accepting a user token', async () => {
-        const adminToken = await token({ sub: 9002, username: 'test-admin', role: 'admin' });
         const userToken = await token({ sub: 9001, username: 'test-user', role: 'user' });
-        expect((await req('/api/user/profile', { headers: { Authorization: `Bearer ${adminToken}` } })).status).toBe(401);
+        expect((await req('/api/user/profile', { headers: { Cookie: adminSession } })).status).toBe(401);
         expect((await req('/api/user/profile', { headers: { Authorization: `Bearer ${userToken}` } })).status).toBe(200);
     });
 
     it('rejects a user token while accepting an admin token', async () => {
-        const adminToken = await token({ sub: 9002, username: 'test-admin', role: 'admin' });
         const userToken = await token({ sub: 9001, username: 'test-user', role: 'user' });
         expect((await req('/api/admin/admins', { headers: { Authorization: `Bearer ${userToken}` } })).status).toBe(401);
-        expect((await req('/api/admin/admins', { headers: { Authorization: `Bearer ${adminToken}` } })).status).toBe(200);
+        expect((await req('/api/admin/admins', { headers: { Cookie: adminSession } })).status).toBe(200);
     });
 
     it('keeps an existing session valid after the login name changes', async () => {
@@ -271,10 +263,8 @@ describe('User auth guard', () => {
 });
 
 describe('Shop status lifecycle', () => {
-    let adminToken;
 
     beforeAll(async () => {
-        adminToken = await token({ sub: 9002, username: 'test-admin', role: 'admin' });
         await env.DB.prepare("INSERT OR IGNORE INTO users (id, username, email, password_hash) VALUES (9003, 'shop-owner', '', 'unused')").run();
         await env.DB.prepare("INSERT OR REPLACE INTO shop (id, title, status, user_id) VALUES (9301, 'pending shop', 'pending', 9003)").run();
         await env.DB.prepare("INSERT OR REPLACE INTO shop (id, title, status, user_id) VALUES (9302, 'shipped shop', 'shipped', 9003)").run();
@@ -284,7 +274,7 @@ describe('Shop status lifecycle', () => {
     it('moves an approved shop from pending to waiting and exposes it publicly', async () => {
         const approved = await req('/api/admin/pending/shop/9301', {
             method: 'PUT',
-            headers: { Authorization: `Bearer ${adminToken}` },
+            headers: { Cookie: adminSession },
         });
         expect(approved.status).toBe(200);
         expect((await env.DB.prepare('SELECT status FROM shop WHERE id = 9301').first()).status).toBe('waiting');
@@ -301,7 +291,7 @@ describe('Shop status lifecycle', () => {
 
         const approved = await req('/api/admin/pending/fanart/9401', {
             method: 'PUT',
-            headers: { Authorization: `Bearer ${adminToken}` },
+            headers: { Cookie: adminSession },
         });
         expect(approved.status).toBe(200);
         expect((await env.DB.prepare('SELECT status FROM fanart WHERE id = 9401').first()).status).toBe('published');
@@ -311,7 +301,7 @@ describe('Shop status lifecycle', () => {
         const created = await req('/api/admin/shop', {
             method: 'POST',
             headers: {
-                Authorization: `Bearer ${adminToken}`,
+                Cookie: adminSession,
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
@@ -334,11 +324,9 @@ describe('Shop status lifecycle', () => {
 
 describe('Shop purchase links', () => {
     let userToken;
-    let adminToken;
 
     beforeAll(async () => {
         userToken = await token({ sub: 9001, username: 'test-user', role: 'user' });
-        adminToken = await token({ sub: 9002, username: 'test-admin', role: 'admin' });
     });
 
     const contribute = (body) => req('/api/contributions/shop', {
@@ -381,7 +369,7 @@ describe('Shop purchase links', () => {
         const created = await req('/api/admin/shop', {
             method: 'POST',
             headers: {
-                Authorization: `Bearer ${adminToken}`,
+                Cookie: adminSession,
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
@@ -517,6 +505,7 @@ describe('User settings', () => {
             body: JSON.stringify({ username: 'settings-renamed', password: 'brand-new-123' }),
         });
         expect(login.status).toBe(200);
+        userToken = (await login.json()).token;
     });
 
     it('deletes the account, releases the identity and invalidates the token', async () => {
@@ -566,19 +555,13 @@ describe('Auth endpoint', () => {
 });
 
 describe('Admin role permissions', () => {
-    const scopedHeaders = async (sub) => ({
-        Authorization: `Bearer ${await token({ sub, username: 'scoped-admin', role: 'admin' })}`,
-    });
+    let headers;
 
     beforeAll(async () => {
-        // 只有审核权限的普通管理员
-        await env.DB.prepare(
-            "INSERT OR REPLACE INTO admins (id, username, password_hash, role, permissions) VALUES (9010, 'reviewer', 'unused', 'admin', ?)"
-        ).bind(JSON.stringify(['review'])).run();
+        headers = { Cookie: await adminCookie(9010, 'reviewer', 'admin', ['review']) };
     });
 
     it('lets a scoped admin open its own modules only', async () => {
-        const headers = await scopedHeaders(9010);
         expect((await req('/api/admin/pending', { headers })).status).toBe(200);
         expect((await req('/api/admin/songs', { headers })).status).toBe(403);
         expect((await req('/api/admin/tags', { headers })).status).toBe(403);
@@ -586,7 +569,6 @@ describe('Admin role permissions', () => {
     });
 
     it('exposes the permission profile of the current admin', async () => {
-        const headers = await scopedHeaders(9010);
         const profile = await (await req('/api/admin/me', { headers })).json();
         expect(profile).toMatchObject({
             username: 'reviewer',
@@ -597,7 +579,6 @@ describe('Admin role permissions', () => {
     });
 
     it('applies permission changes without waiting for the token to expire', async () => {
-        const headers = await scopedHeaders(9010);
         await env.DB.prepare('UPDATE admins SET permissions = ? WHERE id = 9010')
             .bind(JSON.stringify(['tags']))
             .run();
@@ -610,7 +591,8 @@ describe('Admin role permissions', () => {
     });
 
     it('rejects tokens of admin accounts that no longer exist', async () => {
-        const headers = await scopedHeaders(9999);
+        const headers = { Cookie: await adminCookie(9999, 'removed-admin') };
+        await env.DB.prepare('DELETE FROM admins WHERE id = 9999').run();
         expect((await req('/api/admin/me', { headers })).status).toBe(401);
         expect((await req('/api/admin/pending', { headers })).status).toBe(401);
     });
@@ -730,7 +712,7 @@ describe('Multi-site content databases', () => {
 
     it('shares admin identity across sub-sites', async () => {
         const headers = {
-            Authorization: `Bearer ${await token({ sub: 9002, username: 'test-admin', role: 'admin' })}`,
+            Cookie: adminSession,
         };
         const res = await fetchHost('shian.stardustinfinity.top', '/api/admin/me', { headers });
         expect(res.status).toBe(200);
