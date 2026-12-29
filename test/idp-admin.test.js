@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import * as openpgp from 'openpgp';
 import worker from '../worker.js';
+import { passwordHash } from './adminSession.js';
 
 const LEGACY_ADMIN_SECRET = 'idp-admin-test-secret-with-at-least-32-bytes';
 const REDIRECT_URI = 'http://localhost:3000/callback';
@@ -41,7 +42,7 @@ function jsonHeaders(cookie = '') {
 function sessionCookie(response) {
     const setCookie = response.headers.get('Set-Cookie') || '';
     const firstPart = setCookie.split(';')[0].trim();
-    return firstPart.startsWith('idpAdminSession=') && firstPart.length > 'idpAdminSession='.length
+    return firstPart.startsWith('adminSession=') && firstPart.length > 'adminSession='.length
         ? firstPart
         : '';
 }
@@ -54,23 +55,6 @@ async function readKeyInfo(armoredKey) {
     };
 }
 
-function bytesToBase64(bytes) {
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-}
-
-async function makePasswordHash(password) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const keyMaterial = await crypto.subtle.importKey(
-        'raw', new TextEncoder().encode(password), { name: 'PBKDF2' }, false, ['deriveBits']
-    );
-    const derivedBits = await crypto.subtle.deriveBits(
-        { name: 'PBKDF2', salt, iterations: 50000, hash: 'SHA-256' }, keyMaterial, 256
-    );
-    return `pbkdf2-sha256$50000$${bytesToBase64(salt)}$${bytesToBase64(new Uint8Array(derivedBits))}`;
-}
-
 async function signChallenge(challengeText, privateKeyArmored, { primary = true } = {}) {
     const privateKey = await openpgp.readPrivateKey({ armoredKey: privateKeyArmored });
     if (primary) privateKey.subkeys = [];
@@ -78,27 +62,38 @@ async function signChallenge(challengeText, privateKeyArmored, { primary = true 
     return await openpgp.sign({ message, signingKeys: privateKey });
 }
 
-function requestChallenge(username) {
-    return req('/api/idp-admin/auth/challenge', {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ username }),
-    });
-}
-
-function verifyChallenge(challengeId, signature) {
-    return req('/api/idp-admin/auth/verify', {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ challenge_id: challengeId, signature }),
-    });
-}
+const challengeTickets = new Map();
 
 function passwordLogin(username, password) {
-    return req('/api/idp-admin/auth/password', {
+    return req('/api/admin/verify', {
         method: 'POST',
         headers: jsonHeaders(),
         body: JSON.stringify({ username, password }),
+    });
+}
+
+async function requestChallenge(username) {
+    const login = await passwordLogin(username, TEST_ADMIN_PASSWORD);
+    if (login.status !== 200) return login;
+    const data = await login.clone().json();
+    if (data.next !== 'verify') return login;
+    const response = await req('/api/admin/auth/gpg/challenge', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ ticket: data.ticket }),
+    });
+    if (response.status === 200) {
+        const challenge = await response.clone().json();
+        challengeTickets.set(challenge.challenge_id, data.ticket);
+    }
+    return response;
+}
+
+function verifyChallenge(challengeId, signature) {
+    return req('/api/admin/auth/gpg/verify', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ ticket: challengeTickets.get(challengeId), challenge_id: challengeId, signature }),
     });
 }
 
@@ -198,13 +193,18 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
         otherPrivateKey = otherKeys.privateKey;
         otherPublicKey = otherKeys.publicKey;
         otherKeyInfo = await readKeyInfo(otherPublicKey);
-        adminPasswordHash = await makePasswordHash(TEST_ADMIN_PASSWORD);
+        adminPasswordHash = await passwordHash(TEST_ADMIN_PASSWORD);
     });
 
     beforeEach(async () => {
-        await env.DB.prepare('DELETE FROM idp_admin_sessions').run();
-        await env.DB.prepare('DELETE FROM idp_admin_challenges').run();
-        await env.DB.prepare('DELETE FROM oidc_dynamic_clients').run();
+        challengeTickets.clear();
+        await env.DB.batch([
+            env.DB.prepare('DELETE FROM auth_challenges'),
+            env.DB.prepare('DELETE FROM auth_rate_limits'),
+            env.DB.prepare('DELETE FROM idp_admin_sessions'),
+            env.DB.prepare('DELETE FROM idp_admin_challenges'),
+            env.DB.prepare('DELETE FROM oidc_dynamic_clients'),
+        ]);
         await env.DB.prepare('DELETE FROM admins WHERE username IN (?, ?) OR id IN (?, ?)')
             .bind(TEST_ADMIN_USERNAME, OTHER_ADMIN_USERNAME, TEST_ADMIN_ID, OTHER_ADMIN_ID)
             .run();
@@ -235,7 +235,7 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
         expect(legacy.status).toBe(401);
 
         const invalidCookie = await req('/api/idp-admin/clients', {
-            headers: { Cookie: 'idpAdminSession=invalid' },
+            headers: { Cookie: 'adminSession=invalid' },
         });
         expect(invalidCookie.status).toBe(401);
     });
@@ -261,10 +261,10 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
         const verifyResponse = await verifyChallenge(challenge.challenge_id, signature);
         expect(verifyResponse.status).toBe(200);
         const setCookie = verifyResponse.headers.get('Set-Cookie') || '';
-        expect(setCookie).toContain('idpAdminSession=');
+        expect(setCookie).toContain('adminSession=');
         expect(setCookie).toContain('HttpOnly');
         expect(setCookie).toContain('SameSite=Strict');
-        expect(setCookie).toContain('Path=/api/idp-admin');
+        expect(setCookie).toContain('Path=/api');
         const verifyData = await verifyResponse.json();
         expect(verifyData.admin).toMatchObject({ username: TEST_ADMIN_USERNAME, role: 'super' });
 
@@ -298,8 +298,8 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
             .bind(expiredChallenge.challenge_id).run();
         expect((await verifyChallenge(expiredChallenge.challenge_id, expiredSignature)).status).toBe(400);
 
-        expect((await requestChallenge('missing-admin')).status).toBe(400);
-        expect((await requestChallenge(OTHER_ADMIN_USERNAME)).status).toBe(400);
+        expect((await requestChallenge('missing-admin')).status).toBe(401);
+        expect((await (await requestChallenge(OTHER_ADMIN_USERNAME)).json()).next).toBe('enroll');
     });
 
     it('只接受主密钥签名，子密钥签名会被拒绝', async () => {
@@ -314,27 +314,27 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
         expect((await verifyChallenge(challenge.challenge_id, primarySignature)).status).toBe(200);
     });
 
-    it('站点管理员密码可作为备用登录方式，未绑定 GPG 的管理员不能用密码登录', async () => {
+    it('管理员密码验证后必须完成第二因素', async () => {
         expect((await passwordLogin(TEST_ADMIN_USERNAME, 'wrong-password')).status).toBe(401);
         expect((await passwordLogin('missing-admin', TEST_ADMIN_PASSWORD)).status).toBe(401);
-        expect((await passwordLogin(OTHER_ADMIN_USERNAME, TEST_ADMIN_PASSWORD)).status).toBe(401);
+        const enrollment = await passwordLogin(OTHER_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
+        expect((await enrollment.json()).next).toBe('enroll');
+        expect(sessionCookie(enrollment)).toBe('');
 
         const response = await passwordLogin(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
         expect(response.status).toBe(200);
-        const cookie = sessionCookie(response);
-        expect(cookie).toBeTruthy();
-        expect((await response.json()).admin).toMatchObject({ username: TEST_ADMIN_USERNAME, role: 'super' });
-        expect((await req('/api/idp-admin/clients', { headers: { Cookie: cookie } })).status).toBe(200);
+        expect(sessionCookie(response)).toBe('');
+        expect(await response.json()).toMatchObject({ next: 'verify', methods: ['gpg'], ticket: expect.any(String) });
     });
 
     it('退出登录会撤销会话并清除 Cookie', async () => {
         const { cookie } = await loginAdmin();
-        const logout = await req('/api/idp-admin/auth/logout', {
+        const logout = await req('/api/admin/auth/logout', {
             method: 'POST',
             headers: { Cookie: cookie },
         });
         expect(logout.status).toBe(200);
-        expect(logout.headers.get('Set-Cookie') || '').toContain('idpAdminSession=;');
+        expect(logout.headers.get('Set-Cookie') || '').toContain('adminSession=;');
         expect((await req('/api/idp-admin/clients', { headers: { Cookie: cookie } })).status).toBe(401);
     });
 
@@ -534,7 +534,9 @@ describe('IdP 管理面板 GPG 主密钥登录', () => {
             headers: { Cookie: cookie },
         });
         expect(removeResponse.status).toBe(200);
-        expect((await requestChallenge(OTHER_ADMIN_USERNAME)).status).toBe(400);
+        const unbound = await passwordLogin(OTHER_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
+        expect(sessionCookie(unbound)).toBe('');
+        expect((await unbound.json()).next).toBe('enroll');
 
         const lastAdminRemove = await req(`/api/idp-admin/admins/${TEST_ADMIN_ID}/gpg`, {
             method: 'DELETE',

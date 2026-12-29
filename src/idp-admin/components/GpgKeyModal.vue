@@ -17,7 +17,7 @@
             <i class="fas fa-key"></i>
             <span>
               为站点管理员 <strong>{{ admin.username }}</strong>
-              {{ isReplace ? '更换 GPG 公钥。保存后会注销该管理员现有的 IdP 面板会话。' : '绑定 GPG 公钥。绑定后该管理员即可通过 GPG 挑战登录 IdP 面板。' }}
+              {{ isReplace ? '保存后，该管理员的所有后台会话都将失效。' : '绑定后将授予身份服务管理权限，并允许该管理员用密码和 GPG 签名登录后台。' }}
             </span>
           </div>
 

@@ -2,7 +2,7 @@
 """每天 00:00 为所有角色分站执行 B 站「<歌姬>原创」自动导入。
 
 由 Windows 计划任务 StarDust-BiliDailyImport 调用。默认每个站最多导入
-150 条新歌；使用 tool/.bili_cli_config.json 的本地管理员凭据，通过
+150 条新歌；使用 tool/.bili_cli_config.json 中的歌曲导入令牌，通过
 BILI_CLI_SITE_URL 切换到对应站点。五维基地是聚合站，不在自动导入范围。
 
 日志：tool/logs/bili-import-YYYY-MM-DD.log

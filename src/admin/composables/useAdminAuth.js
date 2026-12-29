@@ -1,86 +1,41 @@
-import { ref, computed } from 'vue';
+import { computed, ref } from 'vue';
 import { API_BASE } from '../../shared/api.js';
-import { adminHasPermission } from '../../shared/adminPermissions.js';
+import { adminHasPermission, adminIsSuper } from '../../shared/adminPermissions.js';
 
-// 模块级单例状态：所有引入本组合式函数的组件共享同一份登录态与权限
-const token = ref(localStorage.getItem('adminToken') || '');
-// 当前管理员档案：{ id, username, role, permissions, isSuper, allAccess }
 const admin = ref(null);
 const profileLoaded = ref(false);
+const isAuthenticated = computed(() => Boolean(admin.value));
+const isSuperAdmin = computed(() => adminIsSuper(admin.value));
 
-const isAuthenticated = computed(() => !!token.value);
-const isSuperAdmin = computed(
-    () => !!admin.value && (admin.value.role === 'super' || admin.value.permissions === null)
-);
+function authenticated(profile) {
+  admin.value = profile;
+  profileLoaded.value = true;
+}
+
+function expire() {
+  authenticated(null);
+}
 
 async function fetchMe() {
-    if (!token.value) {
-        admin.value = null;
-        profileLoaded.value = true;
-        return null;
-    }
-    try {
-        const res = await fetch(`${API_BASE}/admin/me`, {
-            headers: { Authorization: `Bearer ${token.value}` },
-        });
-        if (res.status === 401) {
-            logout();
-            return null;
-        }
-        if (!res.ok) {
-            admin.value = null;
-            return null;
-        }
-        admin.value = await res.json();
-        return admin.value;
-    } catch {
-        admin.value = null;
-        return null;
-    } finally {
-        profileLoaded.value = true;
-    }
+  try {
+    const res = await fetch(`${API_BASE}/admin/me`, { cache: 'no-store' });
+    authenticated(res.ok ? await res.json() : null);
+  } catch {
+    expire();
+  }
+  return admin.value;
 }
 
-async function login(username, password) {
-    const res = await fetch(`${API_BASE}/admin/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-    });
-    const data = await res.json();
-    if (data.success) {
-        token.value = data.token;
-        localStorage.setItem('adminToken', data.token);
-        admin.value = data.admin || null;
-        profileLoaded.value = true;
-        if (!admin.value) await fetchMe();
-        return { ok: true };
-    }
-    return { ok: false, error: data.error || '用户名或密码错误' };
+async function logout() {
+  const res = await fetch(`${API_BASE}/admin/auth/logout`, { method: 'POST' });
+  if (!res.ok) throw new Error('未能退出登录，请重试');
+  expire();
 }
 
-function logout() {
-    token.value = '';
-    admin.value = null;
-    profileLoaded.value = true;
-    localStorage.removeItem('adminToken');
-}
-
-// 是否拥有某个模块的权限（与服务端同一套规则）
 function can(scope) {
-    return adminHasPermission(admin.value, scope);
+  return adminHasPermission(admin.value, scope);
 }
 
 export function useAdminAuth() {
-    return {
-        token,
-        admin,
-        profileLoaded,
-        isAuthenticated,
-        isSuperAdmin,
-        can,
-        login,
-        logout,
-        fetchMe,
-    };
+  return { admin, profileLoaded, isAuthenticated, isSuperAdmin, can, authenticated, expire, logout, fetchMe };
 }

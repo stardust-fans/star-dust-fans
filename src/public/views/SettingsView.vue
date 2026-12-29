@@ -145,6 +145,11 @@
         </form>
       </section>
 
+      <section class="settings-card">
+        <h2 class="settings-card-title">登录安全</h2>
+        <AccountSecurity role="user" @expired="securityExpired" />
+      </section>
+
       <!-- 密码 -->
       <section class="settings-card">
         <h2 class="settings-card-title">修改密码</h2>
@@ -215,13 +220,14 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
+import AccountSecurity from "../../shared/AccountSecurity.vue";
 import { API_BASE } from "../../shared/api.js";
 import { useLogin } from "../composables/useLogin.js";
 import { useAvatarUpload } from "../composables/useAvatarUpload.js";
 import { useBackgroundPreference } from "../composables/useBackgroundPreference.js";
 
 const router = useRouter();
-const { getToken, isAuthenticated, refreshUser, logout } = useLogin();
+const { getToken, isAuthenticated, refreshUser, saveSession, clearSession, logout } = useLogin();
 const { uploadAvatar, isUploading } = useAvatarUpload();
 const { backgroundEnabled, setBackgroundEnabled } = useBackgroundPreference();
 
@@ -267,6 +273,7 @@ async function api(path, options = {}) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `请求失败（HTTP ${response.status}）`);
+  if (data.token && data.user) saveSession(data);
   return data;
 }
 
@@ -286,7 +293,7 @@ async function loadProfile() {
     form.username = data.username || "";
   } catch (error) {
     if (/未登录/.test(error.message)) {
-      router.replace({ name: "login", query: { return_to: "/settings" } });
+      securityExpired();
       return;
     }
     loadError.value = error.message || "加载失败，请稍后重试";
@@ -436,6 +443,11 @@ async function deleteAccount() {
   } finally {
     isDeleting.value = false;
   }
+}
+
+function securityExpired() {
+  clearSession();
+  router.replace({ name: "login", query: { return_to: "/settings" } });
 }
 
 onMounted(loadProfile);

@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from "vue-router";
 import { PAGE_TITLE_MAP } from "../../shared/constants.js";
 import { siteCopy } from "../../shared/sites.js";
 import { useSite } from "../composables/useSite.js";
+import { useLogin } from "../composables/useLogin.js";
 import HomeView from "../views/HomeView.vue";
 import VideosView from "../views/VideosView.vue";
 import LyricsView from "../views/LyricsView.vue";
@@ -95,20 +96,15 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (!to.meta.requiresAuth) return true;
-  const authCookie = document.cookie
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("authToken="));
-  if (!authCookie) return { name: "login", query: { return_to: to.fullPath } };
-  let token;
-  try {
-    token = decodeURIComponent(authCookie.slice("authToken=".length));
-  } catch {
-    return { name: "login", query: { return_to: to.fullPath } };
-  }
+  const { getToken, clearSession } = useLogin();
+  const token = getToken();
+  if (!token) return { name: "login", query: { return_to: to.fullPath } };
   try {
     const response = await fetch(`${API_BASE}/user/profile`, { headers: { Authorization: `Bearer ${token}` } });
-    if (response.status === 401) return { name: "login", query: { return_to: to.fullPath } };
+    if (response.status === 401) {
+      clearSession();
+      return { name: "login", query: { return_to: to.fullPath } };
+    }
     if (response.ok && (await response.json()).username_change_required && to.name !== "change-username") {
       return { name: "change-username", query: { return_to: to.fullPath } };
     }

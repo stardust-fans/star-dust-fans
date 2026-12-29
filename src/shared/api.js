@@ -1,14 +1,10 @@
 export const API_BASE = '/api';
 
 export async function fetchAPI(endpoint, options = {}) {
-    const token = localStorage.getItem('authToken');
     const headers = {
         'Content-Type': 'application/json',
         ...(options.headers || {}),
     };
-    if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-    }
 
     let response;
     try {
@@ -21,24 +17,18 @@ export async function fetchAPI(endpoint, options = {}) {
         throw error;
     }
 
-    // ===== 只在"真正异常"时跳 fallback =====
-
-    // 401：已登录但 token 失效
-    if (response.status === 401 && token) {
+    if (response.status === 401 && /(?:^|;\s*)authToken=/.test(document.cookie)) {
         redirectToFallback('session-expired');
     }
 
-    // 403：已登录但无权限
     if (response.status === 403) {
         redirectToFallback('admin-only');
     }
 
-    // 5xx：服务器炸了
     if (response.status >= 500) {
         redirectToFallback('server-error');
     }
 
-    // ===== 下面保持原来的逻辑 =====
     if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.error || `HTTP ${response.status}`);

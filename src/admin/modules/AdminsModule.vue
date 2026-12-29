@@ -8,8 +8,8 @@
     </div>
 
     <p class="module-hint">
-      <strong>超级管理员</strong>拥有全部权限，也可以管理这里的账号；
-      <strong>普通管理员</strong>只能看到被勾选的模块，未勾选任何模块则登录后无可操作页面。
+      <strong>超级管理员</strong>拥有站点模块权限，也可以管理这里的账号；
+      <strong>普通管理员</strong>只能看到被勾选的模块，未勾选任何模块仍可管理个人安全设置。
     </p>
 
     <div v-if="formVisible" class="form-panel">
@@ -17,7 +17,7 @@
 
       <div class="form-row">
         <label>用户名</label>
-        <input v-model="form.username" type="text" :disabled="Boolean(editing)" placeholder="用户名" />
+        <input v-model="form.username" type="text" maxlength="254" :disabled="Boolean(editing)" placeholder="用户名" />
       </div>
 
       <div class="form-row">
@@ -26,6 +26,7 @@
           v-model="form.password"
           type="password"
           autocomplete="new-password"
+          maxlength="1024"
           placeholder="至少 8 位"
         />
       </div>
@@ -59,7 +60,7 @@
           </label>
         </div>
         <small class="form-hint">
-          例如只勾「投稿审核」，该账号就只能审核投稿，看不到其他模块；一个都不勾则登录后没有可操作页面。
+          例如只勾「投稿审核」，该账号就只能审核投稿，看不到其他模块；一个都不勾仍可管理个人安全设置。
           <template v-if="isEditingSelf">这是你自己的账号，改完立即生效。</template>
         </small>
         <p v-if="isEditingSelf" class="warn-text">
@@ -82,14 +83,15 @@
             <th>用户名</th>
             <th>角色</th>
             <th>权限范围</th>
+            <th>验证方式</th>
             <th>创建时间</th>
             <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="loading"><td colspan="5" class="loading-state">加载中...</td></tr>
-          <tr v-else-if="loadError"><td colspan="5" style="text-align:center;color:#666;">加载失败</td></tr>
-          <tr v-else-if="admins.length === 0"><td colspan="5" class="empty-state">暂无账户</td></tr>
+          <tr v-if="loading"><td colspan="6" class="loading-state">加载中...</td></tr>
+          <tr v-else-if="loadError"><td colspan="6" class="loading-state">加载失败</td></tr>
+          <tr v-else-if="admins.length === 0"><td colspan="6" class="empty-state">暂无账户</td></tr>
           <tr v-else v-for="row in admins" :key="row.id">
             <td>
               <strong>{{ row.username }}</strong>
@@ -108,6 +110,14 @@
                 </span>
               </template>
               <span v-else class="perm-tag none">无</span>
+            </td>
+            <td>
+              <template v-if="row.totpEnabled || row.passkeyCount || row.hasGpg">
+                <span v-if="row.totpEnabled" class="perm-tag">TOTP</span>
+                <span v-if="row.passkeyCount" class="perm-tag">Passkey × {{ row.passkeyCount }}</span>
+                <span v-if="row.hasGpg" class="perm-tag">GPG</span>
+              </template>
+              <span v-else class="perm-tag none">首次登录需启用验证</span>
             </td>
             <td><small style="color:#888;">{{ row.created_at }}</small></td>
             <td>

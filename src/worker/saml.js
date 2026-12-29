@@ -106,7 +106,7 @@ async function singleSignOn(request, env, ctx, config, authenticateUser) {
   }
   const user = await env.DB.prepare("SELECT id, username, display_name, email FROM users WHERE id = ?").bind(session.sub).first();
   if (!user) throw new SamlError("User account is unavailable", 403);
-  const responseXml = await createSamlResponse(config, provider, parsed, user);
+  const responseXml = await createSamlResponse(config, provider, parsed, user, session.method);
   return await samlResponseToAcs(parsed, responseXml);
 }
 
@@ -189,7 +189,8 @@ function parseAuthnRequest(xml, binding, endpoint, relayState) {
   return { id, entityId, acsUrl, destination, protocolBinding, relayState, endpoint, requestIssueInstant: issueInstant };
 }
 
-async function createSamlResponse(config, provider, request, user) {
+async function createSamlResponse(config, provider, request, user, method) {
+  const authnContext = method === 'password' ? 'PasswordProtectedTransport' : 'unspecified';
   const issuedAt = new Date().toISOString();
   const notBefore = new Date(Date.now() - 30_000).toISOString();
   const notOnOrAfter = new Date(Date.now() + 5 * 60_000).toISOString();
@@ -201,7 +202,7 @@ async function createSamlResponse(config, provider, request, user) {
     `<saml:Issuer>${xmlEscape(config.entityId)}</saml:Issuer>` +
     `<saml:Subject><saml:NameID Format="${xmlEscape(provider.nameIdFormat)}">${xmlEscape(nameId)}</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="${xmlEscape(request.id)}" Recipient="${xmlEscape(request.acsUrl)}" NotOnOrAfter="${notOnOrAfter}"/></saml:SubjectConfirmation></saml:Subject>` +
     `<saml:Conditions NotBefore="${notBefore}" NotOnOrAfter="${notOnOrAfter}"><saml:AudienceRestriction><saml:Audience>${xmlEscape(provider.entityId)}</saml:Audience></saml:AudienceRestriction></saml:Conditions>` +
-    `<saml:AuthnStatement AuthnInstant="${issuedAt}" SessionIndex="${sessionIndex}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>` +
+    `<saml:AuthnStatement AuthnInstant="${issuedAt}" SessionIndex="${sessionIndex}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:${authnContext}</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>` +
     `<saml:AttributeStatement><saml:Attribute Name="username"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:string">${xmlEscape(user.username)}</saml:AttributeValue></saml:Attribute>` +
     `<saml:Attribute Name="displayName"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:string">${xmlEscape(user.display_name || user.username)}</saml:AttributeValue></saml:Attribute>` +
     `<saml:Attribute Name="email"><saml:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:string">${xmlEscape(user.email || "")}</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>` +

@@ -10,7 +10,7 @@ VOCALOID 中文虚拟歌姬「星尘」的非官方粉丝站，运行在 stardus
 - 周边量贩信息
 - 社群日报
 - LRC 合作歌词库：独立构建的专辑目录、专辑包、单曲 LRC 与完整歌词包下载
-- 管理后台：歌曲 / 日报 / 同人 / 量贩内容管理，多管理员账号，操作审计日志
+- 管理后台整合分站内容、管理员账户、身份服务、个人安全和操作审计。
 
 ## 技术栈
 
@@ -18,7 +18,7 @@ VOCALOID 中文虚拟歌姬「星尘」的非官方粉丝站，运行在 stardus
 - 数据库：[Cloudflare D1](https://developers.cloudflare.com/d1/)
 - 前端：[Vue 3](https://vuejs.org/) + [Vite](https://vitejs.dev/)（`@cloudflare/vite-plugin`），两个独立构建入口——公开站使用 history 路由，管理后台使用 hash 路由
 - 静态资源：Workers Static Assets
-- 认证：本地 HMAC 会话、PBKDF2-HMAC-SHA256 密码哈希，以及 RS256 OpenID Connect Provider
+- 认证支持 Passkey、TOTP、密码、GPG 主密钥和一次性恢复码。管理员强制双重验证。
 - 测试：[Vitest](https://vitest.dev/) + `@cloudflare/vitest-pool-workers`
 
 ## 本地开发
@@ -26,7 +26,7 @@ VOCALOID 中文虚拟歌姬「星尘」的非官方粉丝站，运行在 stardus
 ```bash
 npm install
 
-# 创建 .dev.vars，写入本地密钥（至少需要 TOKEN_SECRET，用于管理员 token 签名）
+# 按下方「登录与安全」配置本地 .dev.vars
 npm run dev          # vite dev server，前端热更新
 npm run dev:worker   # wrangler dev，真实 Worker 运行时
 npm test              # 运行测试
@@ -35,6 +35,19 @@ npm run deploy         # wrangler deploy 部署 Worker
 ```
 
 数据库结构定义见 `tool/schema.sql`；增量迁移脚本在 `migrations/`，通过 `wrangler d1 migrations apply` 应用。
+
+### 登录与安全
+
+- 在 `.dev.vars` 中配置用户会话签名密钥 `TOKEN_SECRET` 和独立的 `TOTP_ENCRYPTION_KEY`。后者是 32 个随机字节的无填充 Base64URL 编码，用于加密验证器密钥。生产环境使用 Worker secrets，已有密钥不要覆盖。
+- 在全新环境中，可先用 `npx wrangler secret list` 确认未设置，再用下列命令创建生产 TOTP 密钥。
+
+```bash
+node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))" | npx wrangler secret put TOTP_ENCRYPTION_KEY
+```
+
+- Cloudflare Turnstile 使用 `TURNSTILE_SECRET`。更换站点公钥时，在前端构建环境配置 `VITE_TURNSTILE_SITE_KEY`。本地可配对使用 [Cloudflare 测试密钥](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)，公钥写入 `.env.local`，密钥写入 `.dev.vars`。请在 `localhost` 或站点的正式 HTTPS 域名使用 Passkey。
+- 注册始终验证。登录按账号和来源网络分别记录失败，账号窗口 1 小时，网络窗口 10 分钟。任一计数达到 3 次，从下一次起每次尝试都要验证。完成登录才会清除本次账号和网络的失败计数。Worker 通过 [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) 核对域名和操作。验证服务不可用时，已触发验证的请求不能登录。
+- 用户可在 `/settings` 添加 Passkey 或绑定验证器。启用 TOTP 后，可用用户名或注册邮箱加 6 位动态码登录。使用密码登录时还要完成第二步。设置页可生成 8 枚一次性恢复码，使用时还需密码。重新生成会使整组旧码失效。
 
 ### LRC 歌词数据
 
@@ -60,13 +73,23 @@ SAML 2.0 入口提供 IdP 元数据、HTTP-Redirect/HTTP-POST SSO、带 XML Sign
 
 不要把这些值写入 `wrangler.jsonc`、源码或日志。OIDC discovery 位于 `/.well-known/openid-configuration`，公开密钥位于 `/.well-known/jwks.json`，SAML 元数据位于 `/saml/metadata`，SCIM discovery 位于 `/scim/v2/ServiceProviderConfig`。
 
-IdP 管理面板位于 `/idp-admin/`。登录不再使用共享访问密钥，而是复用站点管理员账号并校验其绑定的 GPG 公钥主密钥：服务端生成一次性随机挑战并将其哈希保存到 D1；管理员在本地用主密钥对挑战做 clearsign 签名（`gpg --local-user <主密钥ID>! --clearsign ...`），把完整的 clearsigned 文本提交回来。服务端使用该管理员的公钥验证签名，要求签名确认来自**主密钥**而不是签名子密钥，并核对签名内容的哈希；验证通过后下发 12 小时有效的 HttpOnly 会话 Cookie（`SameSite=Strict`）。挑战 5 分钟有效且只能使用一次；服务器不会接触管理员私钥。
+### 统一后台
 
-作为备用方式，已绑定 GPG 公钥的站点管理员也可以使用现有站点管理员密码登录 IdP 面板。密码复用 `admins.password_hash`，不新增共享 secret；未绑定 GPG 公钥的管理员不能使用密码备用登录。
+打开 `/admin/`，在侧栏选择分站。分站只切换内容库，管理员身份和模块权限由共享身份库校验。`/idp-admin/` 会转到 `/admin/#/idp`。
 
-首个管理员的 GPG 公钥需要由部署者写入 D1 `admins` 表（迁移 `0018_add_idp_admin_gpg.sql` 会添加 `gpg_public_key`、`gpg_key_fingerprint`、`gpg_key_uid`、`gpg_key_updated_at` 字段以及挑战/会话表）。绑定后，已登录管理员可以在面板的「管理员 GPG」中给其他现有站点管理员添加、替换或移除 GPG 公钥；至少保留一个可登录管理员。站点后台的原密码登录保持不变。
+管理员可用需要指纹、面容或设备 PIN 的 Passkey 登录，或先输入密码，再提交动态码、GPG 主密钥签名或一次性恢复码。首次登录没有验证方式时，密码通过后只能绑定 Passkey 或验证器。完成验证后才会签发 12 小时的 HttpOnly 管理会话。上线后旧管理员会话失效。
 
-管理面板可以查看环境变量客户端、新增 / 编辑 / 删除 D1 中的下游 OIDC 客户端，并生成或轮换 Client Secret。Client Secret 只在创建或轮换时显示一次；新增客户端立即生效。现有 `OIDC_CLIENTS` 客户端保持只读，不修改环境变量。
+在「个人安全」中管理 Passkey、验证器和恢复码。请保留至少一种验证方式，并将恢复码离线保存。密码或凭据变更会撤销旧会话。管理员账户列表可查看各账号已启用的验证方式。
+
+「身份服务」只对绑定了 GPG 公钥的管理员开放。首个公钥由部署者登记在身份库的 `admins` 表，之后可在「管理员 GPG」中管理。至少保留一名 GPG 管理员。使用签名登录时，在本机按提示用主密钥对一次性挑战做 clearsign 签名，粘贴完整输出。挑战有效期为 5 分钟。
+
+「接入应用」支持查看只读的 `OIDC_CLIENTS` 和管理 D1 客户端。创建或轮换 Client Secret 时只显示一次。
+
+### 歌曲导入
+
+拥有歌曲管理权限的管理员在「个人安全」签发 90 天有效的歌曲导入令牌。在运行导入任务的设备上执行 `python3 tool/bili_cli.py configure`，或设置环境变量 `BILI_CLI_TOKEN`。`tool/daily_import.py` 复用这份配置。原有密码配置需在切换后重新配置一次。
+
+每个账号同时只能保留一枚导入令牌。它可列出各分站歌曲、新增歌曲、更新快照和播放量等级，不能修改审核状态或删除歌曲。撤销、重新签发、变更密码或验证方式后原令牌失效。
 
 ## 一些....小故事？
 
@@ -82,6 +105,7 @@ IdP 管理面板位于 `/idp-admin/`。登录不再使用共享访问密钥，�
 | `src/worker/` | Worker 后端协议模块 |
 | `src/public/` | 公开站 Vue 应用 |
 | `src/admin/` | 管理后台 Vue 应用 |
+| `src/idp-admin/` | 后台的身份服务模块 |
 | `src/shared/` | 公开站与后台共用的格式化 / 常量 / API 封装 |
 | `tool/` | 构建数据生成及本机辅助脚本（贡献者、LRC 歌词、B 站信息抓取等） |
 | `migrations/` | D1 数据库迁移脚本 |

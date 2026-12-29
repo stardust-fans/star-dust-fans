@@ -10,6 +10,8 @@ export const NAV_ITEMS = [
   { key: 'thanks', label: '特别感谢', icon: 'fa-heart', scope: 'thanks' },
   { key: 'audit-log', label: '安全记录', icon: 'fa-shield-halved', scope: 'audit' },
   { key: 'admins', label: '管理员账户', icon: 'fa-user-gear', scope: 'admins' },
+  { key: 'idp', label: '身份服务', icon: 'fa-key', scope: 'idp' },
+  { key: 'security', label: '个人安全', icon: 'fa-user-shield', scope: 'security' },
 ];
 
 export function scopeOfRoute(name) {

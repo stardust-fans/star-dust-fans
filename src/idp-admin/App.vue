@@ -1,37 +1,6 @@
 <template>
   <div class="idp-page">
-    <header class="idp-topbar">
-      <a class="idp-brand" href="/" aria-label="返回星尘粉丝站">
-        <img src="/logo.svg" alt="" />
-        <span>
-          <small>STARDUST · OPENID CONNECT</small>
-          <strong>IdP 管理</strong>
-        </span>
-      </a>
-      <nav class="idp-topnav" aria-label="站点导航">
-        <span v-if="viewer" class="idp-whoami">
-          <i class="fas fa-user-shield"></i>
-          {{ viewer.username }}
-        </span>
-        <a href="/admin/">站点后台</a>
-        <a href="/">返回主站</a>
-        <button v-if="authenticated" class="idp-btn small ghost" type="button" @click="logout">退出</button>
-      </nav>
-    </header>
-
     <main class="idp-main">
-      <div v-if="!booted" class="idp-boot" role="status">
-        <i class="fas fa-circle-notch fa-spin"></i>
-        <span>正在验证登录会话…</span>
-      </div>
-
-      <GpgLogin
-        v-else-if="!authenticated"
-        :initial-error="loginError"
-        @authenticated="onAuthenticated"
-      />
-
-      <template v-else>
         <div class="idp-tabs" role="tablist" aria-label="IdP 管理分区">
           <button
             class="idp-tab"
@@ -252,7 +221,6 @@
           </section>
 
           <footer class="idp-footnote">
-            <p><i class="fas fa-shield-halved"></i> IdP 面板优先使用管理员 GPG 主密钥签名挑战登录，并允许已绑定 GPG 公钥的站点管理员用现有账号密码作为备用登录；会话仅保存在 HttpOnly Cookie 中。</p>
             <p>下游应用登录流程：OIDC Authorization Code + PKCE（S256）。Client Secret 只会创建或轮换时显示一次。</p>
           </footer>
         </template>
@@ -264,7 +232,6 @@
           @toast="handleAdminToast"
           @session-revoked="expireSession"
         />
-      </template>
     </main>
 
     <ClientFormModal
@@ -284,15 +251,16 @@
       @close="secretModal = null"
     />
 
-    <div v-if="toast.message" class="idp-toast" :class="toast.type" role="status">{{ toast.message }}</div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { idpRequest } from './api.js';
 import { authMethodLabel, formatSecretExpiry, formatTimestamp, grantTypeLabel } from './constants.js';
-import GpgLogin from './components/GpgLogin.vue';
+import { useAdminAuth } from '../admin/composables/useAdminAuth.js';
+import { useToast } from '../admin/composables/useToast.js';
+import './idp-admin.css';
 import AdminKeyPanel from './components/AdminKeyPanel.vue';
 import ClientFormModal from './components/ClientFormModal.vue';
 import SecretModal from './components/SecretModal.vue';
@@ -306,10 +274,8 @@ const endpointLabels = {
   jwks: 'JWKS',
 };
 
-const authenticated = ref(false);
-const booted = ref(false);
-const loginError = ref('');
-const viewer = ref(null);
+const { admin: viewer, expire } = useAdminAuth();
+const { showToast } = useToast();
 const activeTab = ref('clients');
 const meta = ref(null);
 const loading = ref(false);
@@ -320,9 +286,6 @@ const formSaving = ref(false);
 const formError = ref('');
 const secretModal = ref(null);
 const actionBusy = ref(false);
-const toast = ref({ message: '', type: 'info' });
-let toastTimer;
-
 const clients = computed(() => meta.value?.clients || []);
 const managedClients = computed(() => clients.value.filter((client) => client.source === 'database'));
 const envClients = computed(() => clients.value.filter((client) => client.source === 'env'));
@@ -338,58 +301,15 @@ const endpointItems = computed(() => {
   ];
 });
 
-function expireSession(message = '') {
-  authenticated.value = false;
-  viewer.value = null;
-  meta.value = null;
-  activeTab.value = 'clients';
-  loadError.value = '';
-  formOpen.value = false;
-  editingClient.value = null;
-  formError.value = '';
-  secretModal.value = null;
-  actionBusy.value = false;
-  loginError.value = message;
-}
+function expireSession(message = '登录已过期，请重新登录。') { expire(); showToast(message, 'info'); }
 
 async function request(path, options = {}) {
   try {
     return await idpRequest(path, options);
   } catch (error) {
-    if (error.status === 401) expireSession('登录会话已失效，请重新使用 GPG 登录。');
+    if (error.status === 401) expireSession();
     throw error;
   }
-}
-
-async function initialize() {
-  try {
-    const data = await idpRequest('/clients');
-    meta.value = data;
-    viewer.value = data.viewer || null;
-    authenticated.value = true;
-  } catch (error) {
-    if (error.status !== 401) loginError.value = error.message || '加载失败';
-  } finally {
-    booted.value = true;
-  }
-}
-
-async function onAuthenticated(admin) {
-  viewer.value = admin || null;
-  authenticated.value = true;
-  activeTab.value = 'clients';
-  loginError.value = '';
-  await loadClients();
-}
-
-async function logout() {
-  try {
-    await idpRequest('/auth/logout', { method: 'POST' });
-  } catch {
-    // 即使网络失败也清空本地界面；Cookie 会在下次请求时由服务器判定。
-  }
-  expireSession('');
-  showToast('已退出 IdP 面板', 'info');
 }
 
 function switchTab(tab) {
@@ -406,7 +326,6 @@ async function loadClients() {
   try {
     const data = await request('/clients');
     meta.value = data;
-    if (data.viewer) viewer.value = data.viewer;
   } catch (error) {
     if (error.status !== 401) loadError.value = error.message || '加载失败';
   } finally {
@@ -509,13 +428,5 @@ async function copyText(value, label = '已复制') {
   }
 }
 
-function showToast(message, type = 'info') {
-  if (!message) return;
-  clearTimeout(toastTimer);
-  toast.value = { message, type };
-  toastTimer = setTimeout(() => { toast.value = { message: '', type: 'info' }; }, 2600);
-}
-
-onMounted(initialize);
-onUnmounted(() => clearTimeout(toastTimer));
+onMounted(loadClients);
 </script>

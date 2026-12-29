@@ -18,6 +18,8 @@ const router = createRouter({
     linkExactActiveClass: 'active',
     routes: [
         { path: '/', redirect: '/songs' },
+        { path: '/security', name: 'security', component: () => import('../../shared/AccountSecurity.vue'), props: { role: 'admin' } },
+        { path: '/idp', name: 'idp', component: () => import('../../idp-admin/App.vue') },
         { path: '/songs', name: 'songs', component: SongsModule },
         { path: '/daily', name: 'daily', component: DailyModule },
         { path: '/fanart', name: 'fanart', component: FanartModule },
@@ -42,7 +44,7 @@ router.beforeEach((to) => {
     if (can(scope)) return true;
 
     const fallback = NAV_ITEMS.find((item) => can(item.scope));
-    return fallback ? { name: fallback.key } : true;
+    return { name: fallback?.key || 'security' };
 });
 
 export default router;
