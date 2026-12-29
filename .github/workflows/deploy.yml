@@ -31,6 +31,8 @@ jobs:
       - name: Build
         id: build
         run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Create test secrets
         run: echo "TOKEN_SECRET=test-secret-ci" > .dev.vars
