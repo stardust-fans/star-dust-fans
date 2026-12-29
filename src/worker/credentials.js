@@ -1,4 +1,5 @@
 import { base64url } from 'jose';
+import { userMfaPolicy } from './userMfa.js';
 import { isValidUsername } from '../shared/username.js';
 
 const encoder = new TextEncoder();
@@ -43,10 +44,10 @@ export async function signValue(env, value) {
     return base64url.encode(new Uint8Array(signature));
 }
 
-export async function userSession(env, account, method) {
+export async function userSession(env, account, method, mfa) {
     const payload = {
         sub: account.id, username: account.username, role: 'user',
-        ver: account.auth_version, method, exp: Date.now() + 7 * 86400_000,
+        ver: account.auth_version, method, mfa: Boolean(mfa), exp: Date.now() + 7 * 86400_000,
     };
     const body = base64url.encode(encoder.encode(JSON.stringify(payload)));
     const signature = await signValue(env, body);
@@ -65,25 +66,31 @@ export function userToken(request) {
     return cookie ? decodeURIComponent(cookie[1]) : '';
 }
 
-export async function getAuthenticatedUser(request, env) {
+export async function userSessionState(request, env) {
     let payload;
     try {
         const parts = userToken(request).split('.');
-        if (parts.length !== 2) return null;
+        if (parts.length !== 2) return {};
         const [body, signature] = parts;
         const valid = await crypto.subtle.verify('HMAC', await signingKey(env),
             base64url.decode(signature), encoder.encode(body));
-        if (!valid) return null;
+        if (!valid) return {};
         payload = JSON.parse(decoder.decode(base64url.decode(body)));
-        if (payload.role !== 'user' || !(payload.exp > Date.now())) return null;
+        if (payload.role !== 'user' || !(payload.exp > Date.now())) return {};
     } catch {
-        return null;
+        return {};
     }
     const user = await env.DB.prepare(`
-        SELECT u.username, COALESCE(u.display_name, u.username) AS display_name, u.auth_version
+        SELECT u.username, COALESCE(u.display_name, u.username) AS display_name, u.auth_version,
+            ${userMfaPolicy('u')} AS mfa_policy
         FROM users u LEFT JOIN scim_user_state s ON s.user_id = u.id
         WHERE u.id = ? AND u.deleted_at IS NULL AND COALESCE(s.active, 1) = 1
     `).bind(payload.sub).first();
-    if (!user || (payload.ver ?? 0) !== user.auth_version) return null;
-    return { ...payload, ...user };
+    if (!user || (payload.ver ?? 0) !== user.auth_version) return {};
+    if (user.mfa_policy && payload.mfa !== true) return { mfaRequired: true };
+    return { session: { ...payload, ...user } };
+}
+
+export async function getAuthenticatedUser(request, env) {
+    return (await userSessionState(request, env)).session ?? null;
 }

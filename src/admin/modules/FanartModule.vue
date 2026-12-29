@@ -35,7 +35,7 @@
                 {{ item.status === 'published' ? '已发布' : '隐藏' }}
               </span>
             </td>
-            <td><RowActions @edit="openEdit(item)" @delete="handleDelete(item.id)" /></td>
+            <td><RowActions @edit="openEdit(item)" @delete="handleDelete(item)" /></td>
           </tr>
         </tbody>
       </table>
@@ -88,13 +88,13 @@ async function handleSaved() {
   closeForm();
   await loadItems();
 }
-async function handleDelete(id) {
-  if (!confirm('确认删除？')) return;
+async function handleDelete(item) {
   try {
-    await adminFetch(`/admin/fanart/${id}`, { method: 'DELETE' });
+    await adminFetch(`/admin/fanart/${item.id}`, { method: 'DELETE', action: `删除作品「${item.title}」` });
     showToast('已删除', 'info');
     loadItems();
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
   }
 }

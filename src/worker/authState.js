@@ -42,7 +42,7 @@ export async function digest(value) {
 
 export async function saveChallenge(state, purpose, account = null, payload = null, parent = null) {
     const id = randomId();
-    const verified = state.login?.verified && (purpose === 'verify' || purpose === 'enroll');
+    const verified = state.login?.verified && ['verify', 'enroll', 'password'].includes(purpose);
     await state.db.prepare(`
         INSERT INTO auth_challenges
         (token_hash, purpose, role, origin, account_id, auth_version, parent_hash, verified_network, payload, expires_at)

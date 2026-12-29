@@ -1,3 +1,4 @@
+import { reauthFetch } from '../../shared/reauthFetch.js';
 import { API_BASE } from '../../shared/api.js';
 import { adminSite } from '../site.js';
 import { useAdminAuth } from './useAdminAuth.js';
@@ -12,7 +13,7 @@ export function useAdminApi() {
             headers['Content-Type'] = 'application/json';
         }
 
-        const res = await fetch(`${API_BASE}${path}`, { ...options, headers, credentials: 'same-origin' });
+        const res = await reauthFetch(`${API_BASE}${path}`, { ...options, role: 'admin', headers, credentials: 'same-origin' });
 
         if (res.status === 401) {
             expire();

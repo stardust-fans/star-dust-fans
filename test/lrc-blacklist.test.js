@@ -3,14 +3,16 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import worker from '../worker.js';
 import { handleLrcCatalogRequest } from '../src/worker/lrc.js';
 
-import { adminCookie } from './adminSession.js';
+import { adminCookie, withAdminReauth } from './adminSession.js';
 
 async function req(path, options = {}) {
-    const request = new Request(`http://localhost${path}`, options);
-    const ctx = createExecutionContext();
-    const response = await worker.fetch(request, env, ctx);
-    await waitOnExecutionContext(ctx);
-    return response;
+    return withAdminReauth(path, options, async (requestOptions) => {
+        const request = new Request(`http://localhost${path}`, requestOptions);
+        const ctx = createExecutionContext();
+        const response = await worker.fetch(request, env, ctx);
+        await waitOnExecutionContext(ctx);
+        return response;
+    });
 }
 
 function makeAssetEnv(files) {

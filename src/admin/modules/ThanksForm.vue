@@ -17,7 +17,7 @@
       <button class="btn btn-success" :disabled="saving" @click="handleSave">
         <i class="fas fa-save"></i> 保存
       </button>
-      <button class="btn btn-outline" @click="$emit('cancel')">取消</button>
+      <button class="btn btn-outline" :disabled="saving" @click="$emit('cancel')">取消</button>
     </div>
   </div>
 </template>
@@ -28,6 +28,7 @@ import { useToast } from '../composables/useToast.js';
 
 const props = defineProps({
   editing: { type: Object, default: null },
+  saving: { type: Boolean, default: false },
 });
 const emit = defineEmits(['saved', 'cancel']);
 
@@ -36,23 +37,18 @@ const { showToast } = useToast();
 const name = ref(props.editing?.name || '');
 const reason = ref(props.editing?.reason || '');
 const url = ref(props.editing?.url || '');
-const saving = ref(false);
 
 function handleSave() {
+  if (props.saving) return;
   const trimmedName = name.value.trim();
   if (!trimmedName) {
     showToast('请输入署名', 'error');
     return;
   }
-  saving.value = true;
-  try {
-    emit('saved', {
-      name: trimmedName,
-      reason: reason.value.trim() || undefined,
-      url: url.value.trim() || undefined,
-    });
-  } finally {
-    saving.value = false;
-  }
+  emit('saved', {
+    name: trimmedName,
+    reason: reason.value.trim(),
+    url: url.value.trim(),
+  });
 }
 </script>

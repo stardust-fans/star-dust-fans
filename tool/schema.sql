@@ -377,6 +377,7 @@ CREATE INDEX IF NOT EXISTS idx_users_email_nocase ON users (email COLLATE NOCASE
 CREATE INDEX IF NOT EXISTS idx_idp_admin_challenges_admin ON idp_admin_challenges (admin_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_song_import ON idp_admin_sessions (admin_id) WHERE auth_method = 'song-import';
 CREATE INDEX IF NOT EXISTS idx_idp_admin_sessions_expiry ON idp_admin_sessions (expires_at);
+CREATE INDEX IF NOT EXISTS idx_admins_username_nocase ON admins (username COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_admins_gpg ON admins (id) WHERE gpg_public_key IS NOT NULL AND gpg_public_key <> '';
 CREATE INDEX IF NOT EXISTS idx_admins_super ON admins (id) WHERE role = 'super' OR permissions IS NULL;
 

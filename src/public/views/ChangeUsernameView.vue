@@ -39,13 +39,14 @@
 </template>
 
 <script setup>
+import { reauthFetch } from '../../shared/reauthFetch.js';
 import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { API_BASE } from '../../shared/api.js';
 import { useLogin } from '../composables/useLogin.js';
 
 const route = useRoute();
-const { getToken, refreshUser, logout } = useLogin();
+const { getToken, refreshUser, requireMfaLogin, logout } = useLogin();
 const oldUsername = ref('');
 const username = ref('');
 const isLoading = ref(true);
@@ -65,11 +66,12 @@ onMounted(async () => {
   }
   try {
     const response = await fetch(`${API_BASE}/user/profile`, { headers: { Authorization: `Bearer ${token}` } });
+    const profile = await response.json();
     if (response.status === 401) {
+      if (profile.code === 'mfa_required') return requireMfaLogin();
       window.location.assign(`/login?return_to=${encodeURIComponent(route.fullPath)}`);
       return;
     }
-    const profile = await response.json();
     if (!response.ok) throw new Error(profile.error || '暂时无法读取账号资料');
     if (!profile.username_change_required) {
       window.location.assign(returnTo);
@@ -88,17 +90,19 @@ async function saveUsername() {
   errorMessage.value = '';
   isSaving.value = true;
   try {
-    const response = await fetch(`${API_BASE}/user/username`, {
+    const response = await reauthFetch(`${API_BASE}/user/username`, {
+      action: `将用户名改为「${username.value}」`,
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
       body: JSON.stringify({ username: username.value }),
     });
     const result = await response.json().catch(() => ({}));
+    if (response.status === 401 && result.code === 'mfa_required') return requireMfaLogin();
     if (!response.ok) throw new Error(result.error || '保存失败');
     await refreshUser();
     window.location.assign(returnTo);
   } catch (error) {
-    errorMessage.value = error.message || '保存失败，请重试';
+    if (error.name !== 'AbortError') errorMessage.value = error.message || '保存失败，请重试';
   } finally {
     isSaving.value = false;
   }

@@ -1,13 +1,15 @@
 import {
-    AuthError, authJson, cleanExpired, clearLimit, consumeChallenge, digest, endAdminSession,
+    AuthError, authJson, cleanExpired, consumeChallenge, digest, endAdminSession,
     limit, loadChallenge, readAdminSession, sameOrigin, saveChallenge, startAdminSession,
 } from './authState.js';
 import {
     beginTotp, enableTotp, listPasskeys, passkeyOptions, registerPasskey, verifyPasskey, verifyTotp,
 } from './authFactors.js';
-import { DUMMY_PASSWORD_HASH, getAuthenticatedUser, maxPasswordLength, userSession, userToken, verifyPassword } from './credentials.js';
+import { userSession, userSessionState, userToken } from './credentials.js';
+import { passwordCheck, verifyReauth } from './reauth.js';
 import { clearFailures, guardLogin, networkKey, recordFailure } from './turnstile.js';
 import { generateCodes, verifyRecoveryCode } from './recovery.js';
+import { retainUserMfa, userMfaPolicy } from './userMfa.js';
 import { importStatus, manageImportToken } from './songImport.js';
 import { createGpgChallenge, IdpAdminError, verifyGpgChallenge } from './idpAdmin.js';
 
@@ -21,7 +23,7 @@ async function accountBy(state, { id, username }, withPassword = false) {
         )`;
     const args = id !== undefined ? [id] : admin ? [username] : [username, username];
     const fields = admin ? 'a.role, a.permissions, length(a.gpg_public_key) > 0 AS has_gpg'
-        : 'COALESCE(a.display_name, a.username) AS display_name, 0 AS has_gpg';
+        : `COALESCE(a.display_name, a.username) AS display_name, 0 AS has_gpg, ${userMfaPolicy('a')} AS mfa_policy`;
     const active = admin ? '' : `AND a.deleted_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM scim_user_state WHERE user_id = a.id AND active = 0
     )`;
@@ -43,23 +45,13 @@ function methodsFor(account) {
     return methods;
 }
 
-async function passwordCheck(state, account) {
-    const { db, role, body } = state;
-    const password = body.password;
-    if (typeof password !== 'string' || !password || password.length > maxPasswordLength) {
-        throw new AuthError('请输入有效密码');
-    }
-    const bucket = account && `password:${role}:${account.id}`;
-    if (bucket) await limit(db, bucket, 8);
-    const ok = await verifyPassword(password, account?.password_hash || DUMMY_PASSWORD_HASH);
-    if (!ok || !account) throw new AuthError('用户名或密码错误', 401);
-    await clearLimit(db, bucket);
-}
-
 async function completeLogin(state, account, method, grant = null) {
     if (grant?.ticket) await consumeChallenge(state.db, grant.ticket);
+    const mfa = method === 'passkey' || Boolean(grant?.ticket || grant?.enrolled);
+    if (account.mfa_policy && !mfa) throw new AuthError('请完成双重验证', 401);
+    if (state.role === 'user') await retainUserMfa(state.db, account);
     const response = state.role === 'user'
-        ? authJson(await userSession(state.env, account, method))
+        ? authJson(await userSession(state.env, account, method, mfa && Boolean(account.mfa_policy)))
         : await startAdminSession(state, account, method);
     await clearFailures(state);
     if (state.role === 'admin') state.audit('login_success', account, { method });
@@ -76,10 +68,14 @@ async function startLogin(state) {
     if (byCode) {
         if (!account?.has_totp) throw new AuthError('账号或动态验证码错误', 401);
         await verifyTotp(state, account);
+        if (account.mfa_policy) {
+            const ticket = await saveChallenge(state, 'password', account);
+            return authJson({ next: 'password', methods: ['password'], ticket });
+        }
         return completeLogin(state, account, 'totp');
     }
     await passwordCheck(state, account);
-    if (role === 'user' && !account.has_totp) return completeLogin(state, account, 'password');
+    if (role === 'user' && !account.mfa_policy && !account.has_totp) return completeLogin(state, account, 'password');
     const methods = methodsFor(account);
     const next = methods.length ? 'verify' : 'enroll';
     if (methods.length && account.recovery_count) methods.push('recovery');
@@ -89,33 +85,41 @@ async function startLogin(state) {
 
 async function ticketGrant(state, purpose) {
     const ticket = await loadChallenge(state, state.body.ticket, purpose);
-    const account = await accountBy(state, { id: ticket.account_id });
+    const account = await accountBy(state, { id: ticket.account_id }, purpose === 'password');
     if (!account || account.auth_version !== ticket.auth_version ||
-        (purpose === 'enroll' && (state.role !== 'admin' || methodsFor(account).length))) {
+        (purpose === 'enroll' && ((state.role !== 'admin' && !account.mfa_policy) || methodsFor(account).length))) {
         throw new AuthError('验证状态已变更，请重新登录', 401);
     }
     return { account, ticket, parent: ticket.token_hash };
 }
 
-function sessionExpired() {
-    const error = new AuthError('会话已过期，请重新登录', 401);
-    error.code = 'session_expired';
+function sessionExpired(mfaRequired = false) {
+    const error = new AuthError(mfaRequired ? '请重新登录并完成双重验证' : '会话已过期，请重新登录', 401);
+    error.code = mfaRequired ? 'mfa_required' : 'session_expired';
     return error;
 }
 
-async function sessionGrant(state, recheck = false) {
+async function currentSession(state) {
     const { role, request, env } = state;
-    const session = role === 'admin' ? await readAdminSession(request, env) : await getAuthenticatedUser(request, env);
-    if (!session) throw sessionExpired();
+    const { session, mfaRequired } = role === 'admin'
+        ? { session: await readAdminSession(request, env) } : await userSessionState(request, env);
+    if (!session) throw sessionExpired(mfaRequired);
+    return session;
+}
+
+async function sessionGrant(state, recheck = false) {
+    const { request } = state;
+    const session = await currentSession(state);
     const account = await accountBy(state, { id: session.sub }, recheck);
     if (!account || account.auth_version !== session.auth_version) throw sessionExpired();
-    if (recheck) await passwordCheck(state, account);
-    return { account, parent: session.sessionHash || await digest(userToken(request)), method: session.method };
+    if (recheck) await verifyReauth(state, account);
+    return { account, parent: session.sessionHash || await digest(userToken(request)), method: session.method, mfa: session.mfa };
 }
 
 async function security(state) {
     const { account } = await sessionGrant(state);
     return authJson({
+        mfaRequired: state.role === 'admin' || Boolean(account.mfa_policy),
         totpEnabled: Boolean(account.has_totp), hasGpg: Boolean(account.has_gpg),
         passkeys: await listPasskeys(state, account),
         recoveryCount: account.recovery_count,
@@ -134,6 +138,13 @@ async function loginStep(state, action) {
             throw new AuthError('此 Passkey 不可用', 401);
         }
         return completeLogin(state, account, 'passkey', grant);
+    }
+    if (action === 'password/login') {
+        if (role !== 'user') throw new AuthError('接口不存在', 404);
+        const grant = await ticketGrant(state, 'password');
+        await guardLogin(state, grant.account.id, grant.ticket);
+        await passwordCheck(state, grant.account);
+        return completeLogin(state, grant.account, 'totp', grant);
     }
     const grant = await ticketGrant(state, 'verify');
     const { account, ticket } = grant;
@@ -161,7 +172,9 @@ async function loginStep(state, action) {
 async function removal(state, account, action) {
     const { db, owner, table, role, body } = state;
     const count = account.passkey_count + account.has_totp + Number(account.has_gpg);
-    if (role === 'admin' && count <= 1) throw new AuthError('管理员须保留至少一种验证方式', 409);
+    if ((role === 'admin' || account.mfa_policy) && count <= 1) {
+        throw new AuthError('此账号须保留至少一种验证方式', 409);
+    }
     const versionCheck = `EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND auth_version = ?)`;
     if (action === 'totp/disable') {
         if (!account.has_totp) throw new AuthError('动态验证码尚未启用', 409);
@@ -204,13 +217,13 @@ async function changeFactor(state, action) {
     const updated = results.at(-1);
     if (!changed.meta.changes || !updated.meta.changes) throw new AuthError('验证方式已变更，请重新登录', 409);
     account.auth_version++;
-    if (role === 'user') return authJson(await userSession(state.env, account, grant.method));
-    state.audit('update', account, { action });
-    if (ticket) return completeLogin(state, account, action === 'totp/enable' ? 'totp' : 'passkey');
+    if (role === 'admin') state.audit('update', account, { action });
+    if (ticket) return completeLogin(state, account, action === 'totp/enable' ? 'totp' : 'passkey', { enrolled: true });
+    if (role === 'user') return authJson(await userSession(state.env, account, grant.method, grant.mfa));
     return startAdminSession(state, account, grant.method);
 }
 
-const loginActions = new Set(['passkey/options', 'passkey/login', 'totp/login', 'recovery/login', 'gpg/challenge', 'gpg/verify']);
+const loginActions = new Set(['password/login', 'passkey/options', 'passkey/login', 'totp/login', 'recovery/login', 'gpg/challenge', 'gpg/verify']);
 const factorActions = new Set(['totp/setup', 'totp/enable', 'totp/disable', 'passkey/register/options', 'passkey/register', 'passkey/remove']);
 
 export async function handleAuthentication(request, env, ctx, logAuditEvent) {
@@ -234,6 +247,11 @@ export async function handleAuthentication(request, env, ctx, logAuditEvent) {
     };
     try {
         if (request.method === 'GET' && action === 'security') return await security(state);
+        if (request.method === 'GET' && action === 'reauth') {
+            const session = await currentSession(state);
+            const totp = await state.db.prepare(`SELECT 1 FROM auth_totp WHERE ${state.owner} = ?`).bind(session.sub).first();
+            return authJson({ method: totp ? 'totp' : 'password', username: session.username });
+        }
         if (request.method !== 'POST') throw new AuthError('不支持的请求方法', 405);
         if (role === 'admin' && action === 'logout') return await endAdminSession(state);
         const importAction = role === 'admin' && (action === 'import/issue' || action === 'import/revoke');
@@ -267,7 +285,7 @@ export async function handleAuthentication(request, env, ctx, logAuditEvent) {
                 const username = typeof state.body?.username === 'string' ? state.body.username.slice(0, 50) : null;
                 state.audit('login_failure', { username }, { action: action || 'password' });
             }
-            return authJson({ error: error.message, code: error.code }, error.status);
+            return authJson({ error: error.message, code: error.code, method: error.method }, error.status);
         }
         console.error('账号验证服务异常', error.name);
         return authJson({ error: '账号验证服务异常，请稍后重试' }, 500);

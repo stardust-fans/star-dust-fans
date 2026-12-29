@@ -45,7 +45,7 @@
       <div class="stage-heading" aria-live="polite">
         <h2>{{ enrolling ? '启用双重验证' : '验证身份' }}</h2>
         <p class="auth-hint">
-          {{ username }} · {{ enrolling ? '管理员首次登录需要绑定一种验证方式。' : '请完成验证以继续登录。' }}
+          {{ username }} · {{ stepHint }}
         </p>
       </div>
       <div v-if="!mode" class="auth-stack">
@@ -60,6 +60,13 @@
           使用恢复码
         </button>
       </div>
+      <form v-else-if="mode === 'password'" @submit.prevent="submitPassword">
+        <label>
+          当前密码
+          <input v-model="password" type="password" maxlength="1024" autocomplete="current-password" :disabled="busy" required />
+        </label>
+        <button class="primary" :disabled="submitDisabled">验证密码</button>
+      </form>
       <form v-else-if="mode === 'recovery'" @submit.prevent="submitRecovery">
         <label>
           一次性恢复码
@@ -128,6 +135,11 @@ const signature = ref('');
 const challenge = ref(null);
 const pendingPasskey = shallowRef(null);
 const enrolling = computed(() => stage.value === 'enroll');
+const stepHint = computed(() => {
+  if (stage.value === 'password') return '动态验证码已通过，请输入当前密码继续登录。';
+  if (!enrolling.value) return '请完成验证以继续登录。';
+  return props.role === 'admin' ? '管理员首次登录需要绑定一种验证方式。' : '此账号需要双重验证，请先绑定一种验证方式。';
+});
 const gpgCommand = computed(() => {
   const { challenge_text, primary_key_id } = challenge.value;
   return `printf '%s' '${challenge_text}' | gpg --local-user '${primary_key_id}!' --clearsign`;
@@ -191,12 +203,13 @@ function finish(data) {
     emit('authenticated', data);
     return;
   }
-  if (!data.ticket || !['enroll', 'verify'].includes(data.next)) throw new Error('登录响应无效');
+  if (!data.ticket || !['enroll', 'verify', 'password'].includes(data.next)) throw new Error('登录响应无效');
   reset();
   stage.value = data.next;
   ticket.value = data.ticket;
   methods.value = data.methods;
-  if (!enrolling.value && methods.value.length === 1 && methods.value[0] === 'totp') mode.value = 'totp';
+  if (stage.value === 'password' && props.role === 'user') mode.value = 'password';
+  else if (!enrolling.value && methods.value.length === 1 && methods.value[0] === 'totp') mode.value = 'totp';
 }
 
 function submitCredentials() {
@@ -249,6 +262,12 @@ function submitTotp() {
     finish(await accountRequest(props.role, path, {
       ...proof, ticket: ticket.value, setupId: setup.value?.setupId, code: code.value,
     }));
+  });
+}
+
+function submitPassword() {
+  return run(async (proof) => {
+    finish(await accountRequest('user', 'password/login', { ...proof, ticket: ticket.value, password: password.value }));
   });
 }
 

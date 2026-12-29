@@ -120,15 +120,7 @@ function isValidSongTitle(value) {
         && !['.', '..'].includes(value);
 }
 
-async function readJsonBody(request) {
-    try {
-        return await request.json();
-    } catch {
-        return null;
-    }
-}
-
-export async function handleLrcAdminRequest(request, env, ctx, { isAdmin, requirePermission, jsonResponse, logAuditEvent }) {
+export async function handleLrcAdminRequest(request, env, ctx, { isAdmin, requirePermission, adminWrite, jsonResponse, logAuditEvent }) {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method;
@@ -138,7 +130,8 @@ export async function handleLrcAdminRequest(request, env, ctx, { isAdmin, requir
         || Boolean(deleteMatch);
     if (!isRoute) return null;
 
-    const denied = requirePermission(isAdmin, 'lyrics');
+    const { denied, body } = method === 'GET'
+        ? { denied: requirePermission(isAdmin, 'lyrics') } : await adminWrite('lyrics');
     if (denied) return denied;
 
     const respond = (data, status = 200) => {
@@ -159,7 +152,6 @@ export async function handleLrcAdminRequest(request, env, ctx, { isAdmin, requir
         }
 
         if (path === '/api/admin/lrc/blacklist' && method === 'POST') {
-            const body = await readJsonBody(request);
             if (!body || typeof body !== 'object') {
                 return respond({ error: '请求内容不是有效 JSON' }, 400);
             }

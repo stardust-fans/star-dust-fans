@@ -86,14 +86,14 @@ describe("shared username policy", () => {
     const invalidUpdate = await request("/api/user/username", {
       method: "PUT",
       headers: { Authorization: `Bearer ${session.token}` },
-      body: JSON.stringify({ username: "bad.name" }),
+      body: JSON.stringify({ username: "bad.name", reauth: { password: "password123" } }),
     });
     expect(invalidUpdate.status).toBe(400);
 
     const rename = await request("/api/user/username", {
       method: "PUT",
       headers: { Authorization: `Bearer ${session.token}` },
-      body: JSON.stringify({ username: "_Ron" }),
+      body: JSON.stringify({ username: "_Ron", reauth: { password: "password123" } }),
     });
     expect(rename.status).toBe(200);
     expect(await rename.json()).toMatchObject({ username: "_ron", display_name: "星尘·同好" });
@@ -127,13 +127,13 @@ describe("shared username policy", () => {
     const conflict = await request("/api/user/username", {
       method: "PUT",
       headers: { Authorization: `Bearer ${session.token}` },
-      body: JSON.stringify({ username: "takenone" }),
+      body: JSON.stringify({ username: "takenone", reauth: { password: "password123" } }),
     });
     expect(conflict.status).toBe(409);
     const rename = await request("/api/user/username", {
       method: "PUT",
       headers: { Authorization: `Bearer ${session.token}` },
-      body: JSON.stringify({ username: `user_${session.user.id}` }),
+      body: JSON.stringify({ username: `user_${session.user.id}`, reauth: { password: "password123" } }),
     });
     expect(rename.status).toBe(200);
     expect((await rename.json()).display_name).toBe("taken.one");
@@ -156,7 +156,7 @@ describe("shared username policy", () => {
     const rename = await request("/api/user/username", {
       method: "PUT",
       headers: { Authorization: `Bearer ${session.token}` },
-      body: JSON.stringify({ username: "aliasnamesitetest" }),
+      body: JSON.stringify({ username: "aliasnamesitetest", reauth: { password: "password123" } }),
     });
     expect(await rename.json()).toMatchObject({ username: "aliasnamesitetest", display_name: "aliasnamesitetest" });
   });

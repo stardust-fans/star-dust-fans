@@ -71,7 +71,7 @@
               </div>
             </td>
             <td><StatusBadge :status="song.status || 'published'" :label-map="SONG_STATUS_LABELS" /></td>
-            <td><RowActions @edit="openEdit(song)" @delete="handleDelete(song.id)" /></td>
+            <td><RowActions @edit="openEdit(song)" @delete="handleDelete(song)" /></td>
           </tr>
         </tbody>
       </table>
@@ -119,13 +119,13 @@ async function handleSaved() {
   closeForm();
   await reload();
 }
-async function handleDelete(id) {
-  if (!confirm('确认删除？')) return;
+async function handleDelete(item) {
   try {
-    await adminFetch(`/admin/songs/${id}`, { method: 'DELETE' });
+    await adminFetch(`/admin/songs/${item.id}`, { method: 'DELETE', action: `删除歌曲「${item.title}」` });
     showToast('已删除', 'info');
     await reload();
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
   }
 }

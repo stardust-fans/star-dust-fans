@@ -5,6 +5,7 @@
         <img src="/logo.svg" width="34" height="34" alt="" />
         <h1 id="admin-title">管理员登录</h1>
       </header>
+      <p class="login-requirement">管理员须通过双重验证。未设置时，请先输入密码，再绑定 Passkey 或验证器。</p>
       <SignInForm role="admin" @authenticated="emit('authenticated', $event.admin)" />
       <a :href="frontPage">返回{{ adminSite.name }}粉丝站</a>
     </section>
@@ -40,6 +41,7 @@ const emit = defineEmits(['authenticated']);
   box-shadow: 0 20px 70px rgb(0 0 0 / 25%);
 }
 header { display: flex; gap: 12px; align-items: center; margin-bottom: 26px; }
+.login-requirement { margin: 0 0 20px; color: var(--ink-soft); font-size: .88rem; line-height: 1.65; }
 h1 { font: 500 1.48rem/1.4 var(--font-display); color: var(--ink); }
 a {
   display: block;

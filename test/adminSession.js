@@ -1,5 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { TOTP, Secret } from 'otpauth';
 import { base64url } from 'jose';
 import worker from '../worker.js';
@@ -24,6 +24,28 @@ async function post(path, data) {
     return response;
 }
 
+const adminSecrets = new Map();
+let reauthTime = 0;
+
+export async function withAdminReauth(path, options, send) {
+    const cookie = new Headers(options.headers).get('Cookie');
+    const secret = adminSecrets.get(cookie);
+    if (!secret || !path.startsWith('/api/admin/') || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method)) {
+        return send(options);
+    }
+    reauthTime = Math.max(reauthTime + 30000, Math.floor(Date.now() / 30000) * 30000 + 30000);
+    vi.setSystemTime(reauthTime);
+    try {
+        const code = new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30 }).generate();
+        const headers = new Headers(options.headers);
+        headers.set('Content-Type', 'application/json');
+        const body = options.body ? JSON.parse(options.body) : {};
+        return await send({ ...options, headers, body: JSON.stringify({ ...body, reauth: { code } }) });
+    } finally {
+        vi.useRealTimers();
+    }
+}
+
 export async function adminCookie(id, username, role = 'super', permissions = null) {
     env.TOTP_ENCRYPTION_KEY ||= base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
     const password = crypto.randomUUID();
@@ -39,5 +61,6 @@ export async function adminCookie(id, username, role = 'super', permissions = nu
     const verified = await post('auth/totp/enable', { ticket, setupId, code });
     const cookie = verified.headers.get('Set-Cookie')?.split(';')[0];
     expect(cookie).toMatch(/^adminSession=.+/);
+    adminSecrets.set(cookie, secret);
     return cookie;
 }
