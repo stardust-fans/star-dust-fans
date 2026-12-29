@@ -34,8 +34,8 @@ jobs:
             num="${{ github.event.pull_request.number }}"
             sha="${{ github.event.pull_request.head.sha }}"
           fi
-          echo "number=$num" >> $GITHUB_OUTPUT
-          echo "sha=$sha" >> $GITHUB_OUTPUT
+          echo "number=$num" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Check merge conditions
         id: check
@@ -75,7 +75,7 @@ jobs:
             [ "$all_pass" = "true" ] || { echo "skip: checks not all passed yet"; exit 0; }
           fi
 
-          echo "proceed=true" >> $GITHUB_OUTPUT
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
 
       # GITHUB_TOKEN 触发的合并不会再触发 deploy.yml 的 on:push（GitHub 防递归限制），
       # 所以生产部署放在合并前、用同一个已验证通过的 commit 在这里直接做，合并只在部署成功后才执行
@@ -99,6 +99,8 @@ jobs:
       - name: Build
         if: steps.check.outputs.proceed == 'true'
         run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: D1 restore point
         if: steps.check.outputs.proceed == 'true'
