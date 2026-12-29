@@ -8,6 +8,7 @@
     <ThanksForm
       v-if="formVisible"
       :editing="editingItem"
+      :saving="saving"
       @saved="handleSaved"
       @cancel="closeForm"
     />
@@ -74,6 +75,7 @@ const loadError = ref(false);
 const formVisible = ref(false);
 const editingItem = ref(null);
 const editingIndex = ref(-1);
+const saving = ref(false);
 
 async function loadData() {
   loading.value = true;
@@ -92,20 +94,23 @@ async function loadData() {
   }
 }
 
-async function saveData(data) {
+async function saveData(data, action) {
   await adminFetch('/admin/thanks', {
     method: 'PUT',
+    action,
     body: JSON.stringify({ data }),
   });
 }
 
 function openCreate() {
+  if (saving.value) return;
   editingItem.value = null;
   editingIndex.value = -1;
   formVisible.value = true;
 }
 
 function openEdit(item, index) {
+  if (saving.value) return;
   editingItem.value = { ...item };
   editingIndex.value = index;
   formVisible.value = true;
@@ -118,6 +123,8 @@ function closeForm() {
 }
 
 async function handleSaved(formData) {
+  if (saving.value) return;
+  saving.value = true;
   try {
     const newItems = [...items.value];
     const entry = {
@@ -130,24 +137,27 @@ async function handleSaved(formData) {
     } else {
       newItems.push(entry);
     }
-    await saveData(newItems);
+    await saveData(newItems, `${editingIndex.value >= 0 ? '编辑' : '添加'}「${entry.name}」的致谢`);
     items.value = newItems;
     showToast(editingIndex.value >= 0 ? '✅ 更新成功' : '✅ 添加成功', 'success');
     closeForm();
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
+  } finally {
+    saving.value = false;
   }
 }
 
 async function handleDelete(index) {
   const item = items.value[index];
-  if (!confirm(`确认删除「${item.name}」的致谢？`)) return;
   try {
     const newItems = items.value.filter((_, i) => i !== index);
-    await saveData(newItems);
+    await saveData(newItems, `删除「${item.name}」的致谢`);
     items.value = newItems;
     showToast('已删除', 'info');
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
   }
 }

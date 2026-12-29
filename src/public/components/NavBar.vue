@@ -93,7 +93,12 @@ function openStations() {
 const user = ref(getUser());
 
 onMounted(async () => {
-  const current = await refreshUser().catch(() => null);
+  const current = await refreshUser().catch((error) => {
+    if (error.code === "mfa_required") {
+      user.value = null;
+    }
+    return null;
+  });
   if (current) {
     user.value = current;
     if (current.username_change_required && !["login", "register", "change-username"].includes(route.name)) {

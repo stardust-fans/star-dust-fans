@@ -24,7 +24,16 @@ let adminKeyInfo;
 let otherKeyInfo;
 let adminPasswordHash;
 
+const authenticatedCookies = new Set();
+
 async function req(path, options = {}) {
+    const cookie = new Headers(options.headers).get('Cookie');
+    if (path.startsWith('/api/idp-admin/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method) && authenticatedCookies.has(cookie)) {
+        const headers = new Headers(options.headers);
+        headers.set('Content-Type', 'application/json');
+        const body = options.body ? JSON.parse(options.body) : {};
+        options = { ...options, headers, body: JSON.stringify({ ...body, reauth: { password: TEST_ADMIN_PASSWORD } }) };
+    }
     const request = new Request(`http://localhost${path}`, options);
     const ctx = createExecutionContext();
     const response = await worker.fetch(request, env, ctx);
@@ -104,8 +113,10 @@ async function loginAs(username, privateKeyArmored) {
     const signature = await signChallenge(challenge.challenge_text, privateKeyArmored);
     const verifyResponse = await verifyChallenge(challenge.challenge_id, signature);
     expect(verifyResponse.status).toBe(200);
+    const cookie = sessionCookie(verifyResponse);
+    authenticatedCookies.add(cookie);
     return {
-        cookie: sessionCookie(verifyResponse),
+        cookie,
         challenge,
         signature,
     };

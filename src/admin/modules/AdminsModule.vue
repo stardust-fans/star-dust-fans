@@ -72,7 +72,7 @@
         <button class="btn btn-primary" :disabled="saving" @click="handleSave">
           <i class="fas fa-check"></i> {{ editing ? '保存' : '创建' }}
         </button>
-        <button class="btn btn-outline" @click="closeForm">取消</button>
+        <button class="btn btn-outline" :disabled="saving" @click="closeForm">取消</button>
       </div>
     </div>
 
@@ -168,12 +168,14 @@ function permLabel(key) {
 }
 
 function openCreate() {
+  if (saving.value) return;
   editing.value = null;
   form.value = { username: '', password: '', role: 'admin', permissions: [] };
   formVisible.value = true;
 }
 
 function openEdit(row) {
+  if (saving.value) return;
   editing.value = row;
   form.value = {
     username: row.username,
@@ -206,6 +208,7 @@ async function loadAdmins() {
 }
 
 async function handleSave() {
+  if (saving.value) return;
   const password = form.value.password;
 
   if (!editing.value && !form.value.username.trim()) {
@@ -227,25 +230,20 @@ async function handleSave() {
   };
   if (password) payload.password = password;
 
-  if (
-    editing.value?.isSelf &&
-    form.value.role !== 'super' &&
-    !confirm('确定降低自己的权限？降级后你将无法再打开「管理员账户」，需要另一个超级管理员帮你改回来。')
-  ) {
-    return;
-  }
-
   saving.value = true;
   try {
     if (editing.value) {
       await adminFetch(`/admin/admins/${editing.value.id}`, {
         method: 'PUT',
+        action: `修改管理员账户「${editing.value.username}」`,
+        detail: editing.value.isSelf && form.value.role !== 'super' ? '降级后你将无法再打开「管理员账户」，需要另一个超级管理员帮你改回来。' : '',
         body: JSON.stringify(payload),
       });
       showToast('已保存', 'success');
     } else {
       await adminFetch('/admin/admins', {
         method: 'POST',
+        action: `创建管理员账户「${form.value.username.trim()}」`,
         body: JSON.stringify({
           username: form.value.username.trim(),
           password,
@@ -257,6 +255,7 @@ async function handleSave() {
     closeForm();
     loadAdmins();
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
   } finally {
     saving.value = false;
@@ -264,12 +263,12 @@ async function handleSave() {
 }
 
 async function handleDelete(row) {
-  if (!confirm(`确认删除账户「${row.username}」？此操作不可撤销。`)) return;
   try {
-    await adminFetch(`/admin/admins/${row.id}`, { method: 'DELETE' });
+    await adminFetch(`/admin/admins/${row.id}`, { method: 'DELETE', action: `删除管理员账户「${row.username}」`, detail: '此操作不可撤销。' });
     showToast('已删除', 'info');
     loadAdmins();
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
   }
 }

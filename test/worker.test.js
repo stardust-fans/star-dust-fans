@@ -1,7 +1,7 @@
 import { env, createExecutionContext, waitOnExecutionContext, SELF } from 'cloudflare:test';
 import { describe, it, expect, beforeAll } from 'vitest';
 import worker from '../worker.js';
-import { adminCookie, passwordHash } from './adminSession.js';
+import { adminCookie, passwordHash, withAdminReauth } from './adminSession.js';
 import contentSchema from '../tool/content-schema.sql?raw';
 
 let adminSession;
@@ -25,11 +25,13 @@ beforeAll(async () => {
 });
 
 async function req(path, options = {}) {
-    const request = new Request(`http://localhost${path}`, options);
-    const ctx = createExecutionContext();
-    const response = await worker.fetch(request, env, ctx);
-    await waitOnExecutionContext(ctx);
-    return response;
+    return withAdminReauth(path, options, async (requestOptions) => {
+        const request = new Request(`http://localhost${path}`, requestOptions);
+        const ctx = createExecutionContext();
+        const response = await worker.fetch(request, env, ctx);
+        await waitOnExecutionContext(ctx);
+        return response;
+    });
 }
 
 describe('CORS', () => {
@@ -484,20 +486,20 @@ describe('User settings', () => {
     });
 
     it('renames the account from the settings flow', async () => {
-        const res = await put('/api/user/username', { username: 'settings-renamed' });
+        const res = await put('/api/user/username', { username: 'settings-renamed', reauth: { password: PASSWORD } });
         expect(res.status).toBe(200);
         expect((await env.DB.prepare('SELECT username FROM users WHERE id = 9010').first()).username).toBe('settings-renamed');
     });
 
     it('rejects renaming to the current username', async () => {
-        expect((await put('/api/user/username', { username: 'settings-renamed' })).status).toBe(400);
+        expect((await put('/api/user/username', { username: 'settings-renamed', reauth: { password: PASSWORD } })).status).toBe(400);
     });
 
     it('changes the password and accepts the new one on login', async () => {
-        expect((await put('/api/user/password', { current_password: 'wrong', new_password: 'brand-new-123' })).status).toBe(401);
-        expect((await put('/api/user/password', { current_password: PASSWORD, new_password: 'short' })).status).toBe(400);
+        expect((await put('/api/user/password', { reauth: { password: 'wrong' }, new_password: 'brand-new-123' })).status).toBe(403);
+        expect((await put('/api/user/password', { reauth: { password: PASSWORD }, new_password: 'short' })).status).toBe(400);
 
-        expect((await put('/api/user/password', { current_password: PASSWORD, new_password: 'brand-new-123' })).status).toBe(200);
+        expect((await put('/api/user/password', { reauth: { password: PASSWORD }, new_password: 'brand-new-123' })).status).toBe(200);
 
         const login = await req('/api/login', {
             method: 'POST',
@@ -509,9 +511,9 @@ describe('User settings', () => {
     });
 
     it('deletes the account, releases the identity and invalidates the token', async () => {
-        expect((await del('/api/user/account', {})).status).toBe(400);
-        expect((await del('/api/user/account', { password: 'nope' })).status).toBe(401);
-        expect((await del('/api/user/account', { password: 'brand-new-123' })).status).toBe(200);
+        expect((await del('/api/user/account', {})).status).toBe(428);
+        expect((await del('/api/user/account', { reauth: { password: 'nope' } })).status).toBe(403);
+        expect((await del('/api/user/account', { reauth: { password: 'brand-new-123' } })).status).toBe(200);
 
         const row = await env.DB.prepare('SELECT username, email, avatar_url, bio, deleted_at FROM users WHERE id = 9010').first();
         expect(row.username).toBe('deleted_9010');

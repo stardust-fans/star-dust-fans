@@ -196,6 +196,8 @@ async function submitKey(publicKey) {
   try {
     await request(`/admins/${admin.id}/gpg`, {
       method: 'PUT',
+      action: `更新管理员「${admin.username}」的 GPG 公钥`,
+      detail: admin.id === props.viewer?.id ? '当前会话会立即失效。' : '该管理员的现有会话会立即失效。',
       json: { public_key: publicKey },
     });
     const isSelf = admin.id === props.viewer?.id;
@@ -207,7 +209,7 @@ async function submitKey(publicKey) {
     emitToast('GPG 公钥已更新', 'success');
     await loadAdmins();
   } catch (error) {
-    if (error.status !== 401) modalError.value = error.message || '保存失败';
+    if (error.name !== 'AbortError' && error.status !== 401) modalError.value = error.message || '保存失败';
   } finally {
     modalSaving.value = false;
   }
@@ -216,13 +218,9 @@ async function submitKey(publicKey) {
 async function removeKey(admin) {
   if (actionBusy.value || cannotRemove(admin)) return;
   const self = admin.id === props.viewer?.id;
-  const message = self
-    ? `移除当前管理员「${admin.username}」的 GPG 公钥？当前会话会立即失效。`
-    : `移除「${admin.username}」的 GPG 公钥？该管理员的现有会话会立即失效。`;
-  if (!confirm(message)) return;
   actionBusy.value = true;
   try {
-    await request(`/admins/${admin.id}/gpg`, { method: 'DELETE' });
+    await request(`/admins/${admin.id}/gpg`, { method: 'DELETE', action: `移除管理员「${admin.username}」的 GPG 公钥`, detail: self ? '当前会话会立即失效。' : '该管理员的现有会话会立即失效。' });
     if (self) {
       emit('session-revoked', 'GPG 公钥已移除，请重新登录。');
       return;
@@ -230,7 +228,7 @@ async function removeKey(admin) {
     emitToast('GPG 公钥已移除', 'info');
     await loadAdmins();
   } catch (error) {
-    if (error.status !== 401) emitToast(error.message || '移除失败', 'error');
+    if (error.name !== 'AbortError' && error.status !== 401) emitToast(error.message || '移除失败', 'error');
   } finally {
     actionBusy.value = false;
   }

@@ -2,23 +2,17 @@
   <section class="account-form security" :class="{ 'admin-security': isAdmin }" :aria-busy="busy">
     <header v-if="isAdmin">
       <h2>登录安全</h2>
-      <p class="auth-hint">管理员须保留至少一种验证方式。建议在不同设备上添加凭据，或离线保存恢复码。</p>
+      <p v-if="security" class="auth-hint">管理员须保留至少一种验证方式。{{ security?.totpEnabled ? '敏感操作需要新的动态验证码。' : '未启用动态验证码时，敏感操作需要当前密码。' }}</p>
     </header>
+    <p v-else-if="security?.mfaRequired" class="auth-hint">此账号已强制启用双重验证。请保留至少一种验证方式。</p>
     <p v-if="loading" role="status">正在加载安全设置…</p>
 
-    <div v-else-if="action" class="auth-stack">
+    <div v-else-if="setup || action === 'register'" class="auth-stack">
       <h3>{{ titles[action] }}</h3>
       <form @submit.prevent="submit">
-        <p v-if="action === 'disable'" class="auth-hint">
-          停用后无法再使用动态验证码登录。{{ isAdmin ? '' : '已生成的恢复码也会失效。' }}
-        </p>
-        <p v-if="action === 'remove'" class="auth-hint">将从账号移除「{{ selected.name }}」。</p>
-        <p v-if="action === 'codes'" class="auth-hint">生成后，所有旧恢复码都将失效。</p>
-        <p v-if="action === 'issue'" class="auth-hint">令牌有效期为 90 天。签发后，原令牌将失效。</p>
-        <p v-if="action === 'revoke'" class="auth-hint">所有使用此令牌的导入任务都将停止。</p>
         <label v-if="action === 'register'">
           Passkey 名称
-          <input v-model.trim="name" maxlength="64" autocomplete="off" required />
+          <input ref="nameField" v-model.trim="name" maxlength="64" autocomplete="off" required />
         </label>
         <template v-if="setup">
           <TotpSetup :setup="setup" />
@@ -27,10 +21,6 @@
             <input v-model.trim="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required />
           </label>
         </template>
-        <label v-else>
-          当前密码
-          <input ref="passwordField" v-model="password" type="password" autocomplete="current-password" required />
-        </label>
         <div class="actions">
           <button class="primary" :disabled="busy">{{ busy ? '处理中…' : '确认' }}</button>
           <button type="button" :disabled="busy" @click="cancel">取消</button>
@@ -71,7 +61,7 @@
       <div class="security-row">
         <div>
           <h3>动态验证码 <span v-if="security.totpEnabled" class="enabled">已启用</span></h3>
-          <p class="auth-hint">{{ isAdmin ? '输入密码后，用验证器应用提供的 6 位动态码确认身份。'
+          <p class="auth-hint">{{ security.mfaRequired ? '使用密码和验证器提供的 6 位动态码登录。'
             : '启用后可用用户名和动态码登录。使用密码登录时也需要动态码或其他验证方式。' }}</p>
         </div>
         <button v-if="!security.totpEnabled" type="button" @click="begin('totp')">启用</button>
@@ -123,8 +113,7 @@ const busy = ref(false);
 const error = ref('');
 const message = ref('');
 const action = ref('');
-const passwordField = ref(null);
-const password = ref('');
+const nameField = ref(null);
 const code = ref('');
 const name = ref('');
 const selected = ref(null);
@@ -135,7 +124,7 @@ const titles = {
   totp: '启用动态验证码', disable: '停用动态验证码', register: '添加 Passkey',
   remove: '移除 Passkey', codes: '生成恢复码', issue: '签发歌曲导入令牌', revoke: '撤销歌曲导入令牌',
 };
-const lastMethod = computed(() => isAdmin.value && security.value &&
+const lastMethod = computed(() => security.value?.mfaRequired &&
   Number(security.value.totpEnabled) + Number(security.value.hasGpg) + security.value.passkeys.length <= 1);
 
 function date(value) {
@@ -143,7 +132,19 @@ function date(value) {
 }
 
 function request(path, body) {
-  return accountRequest(props.role, path, body, true);
+  if (body === undefined || path === 'totp/enable' || path === 'passkey/register') {
+    return accountRequest(props.role, path, body, true);
+  }
+  const labels = {
+    disable: isAdmin.value ? '停用后无法再用动态验证码登录。' : '停用后无法再用动态验证码登录，旧恢复码也将失效。',
+    codes: '生成后，所有旧恢复码都将失效。',
+    issue: '令牌有效期为 90 天。签发后，原令牌将失效。',
+    revoke: '所有使用此令牌的导入任务都将停止。',
+  };
+  return accountRequest(props.role, path, body, true, {
+    action: selected.value ? `移除 Passkey「${selected.value.name}」` : titles[action.value],
+    detail: labels[action.value],
+  });
 }
 
 async function load() {
@@ -153,7 +154,7 @@ async function load() {
     security.value = await request('security');
   } catch (e) {
     security.value = null;
-    if (e.status === 401) emit('expired');
+    if (e.status === 401) emit('expired', e.code);
     error.value = authMessage(e);
   } finally {
     loading.value = false;
@@ -162,7 +163,6 @@ async function load() {
 
 function cancel() {
   action.value = '';
-  password.value = '';
   code.value = '';
   setup.value = null;
   selected.value = null;
@@ -170,13 +170,15 @@ function cancel() {
 }
 
 async function begin(kind, key = null) {
+  if (busy.value) return;
   cancel();
   message.value = '';
   action.value = kind;
   selected.value = key;
   name.value = 'Passkey';
+  if (kind !== 'register') return submit();
   await nextTick();
-  passwordField.value?.focus();
+  nameField.value?.focus();
 }
 
 async function copyIssued() {
@@ -198,34 +200,32 @@ async function submit() {
   if (busy.value) return;
   busy.value = true;
   error.value = '';
-  const credentials = { password: password.value };
   try {
     switch (action.value) {
       case 'totp':
         if (!setup.value) {
-          setup.value = await request('totp/setup', credentials);
-          password.value = '';
+          setup.value = await request('totp/setup', {});
           return;
         }
         await request('totp/enable', { setupId: setup.value.setupId, code: code.value });
         break;
       case 'disable':
-        await request('totp/disable', credentials);
+        await request('totp/disable', {});
         break;
       case 'remove':
-        await request('passkey/remove', { ...credentials, id: selected.value.id });
+        await request('passkey/remove', { id: selected.value.id });
         break;
       case 'register':
-        await request('passkey/register', await createPasskey(props.role, credentials, name.value));
+        await request('passkey/register', await createPasskey(props.role, {}, name.value));
         break;
       case 'codes':
-        issued.value = await request('recovery/generate', credentials);
+        issued.value = await request('recovery/generate', {});
         break;
       case 'issue':
-        issued.value = await request('import/issue', credentials);
+        issued.value = await request('import/issue', {});
         break;
       case 'revoke':
-        await request('import/revoke', credentials);
+        await request('import/revoke', {});
         break;
     }
     cancel();
@@ -234,7 +234,11 @@ async function submit() {
       if (!error.value) message.value = '安全设置已更新';
     }
   } catch (e) {
-    if (e.code === 'session_expired') emit('expired');
+    if (e.name === 'AbortError') {
+      if (action.value !== 'register') cancel();
+      return;
+    }
+    if (e.code === 'session_expired' || e.code === 'mfa_required') emit('expired', e.code);
     error.value = authMessage(e);
   } finally {
     busy.value = false;

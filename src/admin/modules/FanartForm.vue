@@ -53,7 +53,7 @@
       <button class="btn btn-success" :disabled="saving" @click="handleSave">
         <i class="fas fa-save"></i> 保存
       </button>
-      <button class="btn btn-outline" @click="$emit('cancel')">取消</button>
+      <button class="btn btn-outline" :disabled="saving" @click="$emit('cancel')">取消</button>
     </div>
   </div>
 </template>
@@ -108,6 +108,7 @@ async function loadTags() {
 onMounted(loadTags);
 
 async function handleSave() {
+  if (saving.value) return;
   const t = title.value.trim();
   if (!t) {
     showToast('请输入标题', 'error');
@@ -127,10 +128,11 @@ async function handleSave() {
   try {
     const url = props.editing ? `/admin/fanart/${props.editing.id}` : '/admin/fanart';
     const method = props.editing ? 'PUT' : 'POST';
-    await adminFetch(url, { method, body: JSON.stringify(payload) });
+    await adminFetch(url, { method, action: `${props.editing ? '编辑' : '添加'}作品「${t}」`, body: JSON.stringify(payload) });
     showToast(props.editing ? '✅ 更新成功' : '✅ 添加成功', 'success');
     emit('saved');
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
   } finally {
     saving.value = false;

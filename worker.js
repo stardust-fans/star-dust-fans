@@ -20,10 +20,11 @@ import {
 import { handleLrcCatalogRequest, handleLrcAdminRequest } from "./src/worker/lrc.js";
 import { handleIdpAdminRequest } from "./src/worker/idpAdmin.js";
 import { handleAuthentication } from "./src/worker/auth.js";
+import { requireReauth } from "./src/worker/reauth.js";
 import { verifyTurnstile } from "./src/worker/turnstile.js";
 import { importOperator } from "./src/worker/songImport.js";
 import { adminProfile, authJson, readAdminSession, sameOrigin } from "./src/worker/authState.js";
-import { getAuthenticatedUser, hashPassword, maxPasswordLength, userSession, verifyPassword } from "./src/worker/credentials.js";
+import { getAuthenticatedUser, hashPassword, maxPasswordLength, userSession, userSessionState, verifyPassword } from "./src/worker/credentials.js";
 
 // ===== 附件白名单 =====
 const ATTACHMENT_ALLOWED_EXT = new Set([
@@ -388,6 +389,27 @@ async function queryAcrossSites(build) {
         return null;
     }
 
+    async function adminWrite(scope) {
+        const denied = requirePermission(isAdmin, scope);
+        if (denied) return { denied };
+        const body = await request.json().catch(() => ({}));
+        if (songImport) return { body };
+        return { body, denied: await requireReauth(request, env, 'admin', isAdmin, body) };
+    }
+
+    function userLoginRequired(mfaRequired) {
+        return mfaRequired ? authJson({ code: 'mfa_required', error: '请重新登录并完成双重验证' }, 401)
+            : authJson({ error: '未登录' }, 401);
+    }
+
+    async function accountWrite() {
+        const { session, mfaRequired } = await userSessionState(request, env);
+        if (!session) return { denied: userLoginRequired(mfaRequired) };
+        const body = await request.json().catch(() => ({}));
+        const denied = await requireReauth(request, env, 'user', session, body);
+        return { session, body, denied };
+    }
+
     const oidcResponse = await handleOidcRequest(
         request,
         env,
@@ -411,6 +433,7 @@ async function queryAcrossSites(build) {
     const lrcAdminResponse = await handleLrcAdminRequest(request, env, ctx, {
         isAdmin,
         requirePermission,
+        adminWrite,
         jsonResponse,
         logAuditEvent,
     });
@@ -693,10 +716,10 @@ async function queryAcrossSites(build) {
     }
 
     if (path === '/api/admin/tags' && method === 'POST') {
-        const denied = requirePermission(isAdmin, 'tags');
+        const { denied, body } = await adminWrite('tags');
         if (denied) return denied;
         try {
-            const { name, sort_order } = await request.json();
+            const { name, sort_order } = body;
             if (!name || !String(name).trim()) {
                 return jsonResponse({ error: '标签名不能为空' }, 400);
             }
@@ -716,7 +739,7 @@ async function queryAcrossSites(build) {
 
     const adminTagMatch = path.match(/^\/api\/admin\/tags\/(\d+)$/);
     if (adminTagMatch && method === 'DELETE') {
-        const denied = requirePermission(isAdmin, 'tags');
+        const { denied } = await adminWrite('tags');
         if (denied) return denied;
         try {
             const id = adminTagMatch[1];
@@ -729,10 +752,9 @@ async function queryAcrossSites(build) {
 
     // ===== 3.5 管理员账号管理 =====
     if (path === '/api/admin/admins' && method === 'POST') {
-        const denied = requirePermission(isAdmin, 'admins');
+        const { denied, body } = await adminWrite('admins');
         if (denied) return denied;
         try {
-            const body = await request.json();
             const username = String(body.username || '').trim();
             const password = body.password;
             const role = normalizeAdminRole(body.role);
@@ -802,11 +824,10 @@ async function queryAcrossSites(build) {
 
     const adminUpdateMatch = path.match(/^\/api\/admin\/admins\/(\d+)$/);
     if (adminUpdateMatch && method === 'PUT') {
-        const denied = requirePermission(isAdmin, 'admins');
+        const { denied, body } = await adminWrite('admins');
         if (denied) return denied;
         try {
             const id = parseInt(adminUpdateMatch[1], 10);
-            const body = await request.json();
             const target = await env.DB.prepare(
                 'SELECT id, username, role, permissions FROM admins WHERE id = ?'
             ).bind(id).first();
@@ -857,7 +878,7 @@ async function queryAcrossSites(build) {
 
     const adminDeleteMatch = path.match(/^\/api\/admin\/admins\/(\d+)$/);
     if (adminDeleteMatch && method === 'DELETE') {
-        const denied = requirePermission(isAdmin, 'admins');
+        const { denied } = await adminWrite('admins');
         if (denied) return denied;
         try {
             const id = parseInt(adminDeleteMatch[1], 10);
@@ -982,10 +1003,9 @@ async function queryAcrossSites(build) {
 
     // ===== 4. POST /api/admin/songs =====
     if (path === '/api/admin/songs' && method === 'POST') {
-        const denied = requirePermission(isAdmin, 'songs');
+        const { denied, body } = await adminWrite('songs');
         if (denied) return denied;
         try {
-            const body = await request.json();
             if (songImport) {
                 body.status = 'published';
                 body.flag_reason = null;
@@ -1074,11 +1094,10 @@ async function queryAcrossSites(build) {
     // ===== 5. PUT /api/admin/songs/:id =====
     const putMatch = path.match(/^\/api\/admin\/songs\/(\d+)$/);
     if (putMatch && method === 'PUT') {
-        const denied = requirePermission(isAdmin, 'songs');
+        const { denied, body } = await adminWrite('songs');
         if (denied) return denied;
         try {
             const id = putMatch[1];
-            const body = await request.json();
             const { special_tags, collaboration_details, status, flag_reason,
                     is_masterpiece, is_national_team, is_gods_descend, is_legend,
                     cover, title, description, duration, pubdate, owner, stats, cover_url } = body;
@@ -1167,7 +1186,7 @@ async function queryAcrossSites(build) {
     // ===== 6. DELETE /api/admin/songs/:id =====
     const deleteMatch = path.match(/^\/api\/admin\/songs\/(\d+)$/);
     if (deleteMatch && method === 'DELETE') {
-        const denied = requirePermission(isAdmin, 'songs');
+        const { denied } = await adminWrite('songs');
         if (denied) return denied;
         try {
             const id = deleteMatch[1];
@@ -1610,10 +1629,9 @@ async function queryAcrossSites(build) {
 
     // ===== 用户信息 API =====
     if (path === '/api/user/profile' && method === 'GET') {
-        const userId = await getAuthenticatedUserId(request, env);
-        if (!userId) {
-            return jsonResponse({ error: '未登录' }, 401);
-        }
+        const { session, mfaRequired } = await userSessionState(request, env);
+        if (!session) return userLoginRequired(mfaRequired);
+        const userId = session.sub;
 
         try {
             const user = await env.DB.prepare(`
@@ -1640,10 +1658,9 @@ async function queryAcrossSites(build) {
     }
 
     if (path === '/api/user/username' && method === 'PUT') {
-        const userId = await getAuthenticatedUserId(request, env);
-        if (!userId) return jsonResponse({ error: '未登录' }, 401);
-
-        const body = await request.json().catch(() => ({}));
+        const { session, body, denied } = await accountWrite();
+        if (denied) return denied;
+        const userId = session.sub;
         const username = normalizeUsername(body?.username);
         if (!isValidUsername(username)) {
             return jsonResponse({ error: '用户名需为 2–32 位字母、数字、下划线或短横线' }, 400);
@@ -1652,7 +1669,7 @@ async function queryAcrossSites(build) {
         try {
             const user = await env.DB.prepare('SELECT id, username, display_name FROM users WHERE id = ?').bind(userId).first();
             if (!user) return jsonResponse({ error: '用户不存在' }, 404);
-            if (username.toLowerCase() === String(user.username).toLowerCase()) {
+            if (username === user.username) {
                 return jsonResponse({ error: '新用户名与当前用户名相同' }, 400);
             }
 
@@ -1663,8 +1680,8 @@ async function queryAcrossSites(build) {
                 UPDATE users
                 SET username = ?, display_name = CASE WHEN display_name IS NULL AND instr(username, '@') = 0 THEN username ELSE display_name END,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND username = ?
-            `).bind(username, userId, user.username).run();
+                WHERE id = ? AND username = ? AND auth_version = ? AND deleted_at IS NULL
+            `).bind(username, userId, user.username, session.auth_version).run();
             if (result.meta?.changes !== 1) return jsonResponse({ error: '用户名已发生变化，请刷新后重试' }, 409);
 
             return jsonResponse({ success: true, username, display_name: user.display_name || (user.username.includes('@') ? username : user.username) });
@@ -1756,41 +1773,33 @@ async function queryAcrossSites(build) {
 
     // ===== 修改密码 =====
     if (path === '/api/user/password' && method === 'PUT') {
-        const userId = await getAuthenticatedUserId(request, env);
-        if (!userId) return jsonResponse({ error: '未登录' }, 401);
-
-        const body = await request.json().catch(() => ({}));
-        const currentPassword = typeof body?.current_password === 'string' ? body.current_password : '';
+        const { session, body, denied } = await accountWrite();
+        if (denied) return denied;
+        const userId = session.sub;
         const newPassword = typeof body?.new_password === 'string' ? body.new_password : '';
 
-        if (!currentPassword || !newPassword) {
-            return jsonResponse({ error: '当前密码和新密码都不能为空' }, 400);
-        }
         if (newPassword.length < 6) {
             return jsonResponse({ error: '新密码至少 6 位' }, 400);
         }
         if (newPassword.length > 128) {
             return jsonResponse({ error: '新密码过长' }, 400);
         }
-        if (newPassword === currentPassword) {
-            return jsonResponse({ error: '新密码不能与当前密码相同' }, 400);
-        }
 
         try {
-            const user = await env.DB.prepare('SELECT id, password_hash, auth_version FROM users WHERE id = ?').bind(userId).first();
-            if (!user) return jsonResponse({ error: '用户不存在' }, 404);
-
-            const passwordOk = await verifyPassword(currentPassword, user.password_hash);
-            if (!passwordOk) return jsonResponse({ error: '当前密码不正确' }, 401);
-
+            const user = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ? AND auth_version = ?')
+                .bind(userId, session.auth_version).first();
+            if (!user) return authJson({ error: '账号已变更，请重新登录' }, 409);
+            if (await verifyPassword(newPassword, user.password_hash)) {
+                return jsonResponse({ error: '新密码不能与当前密码相同' }, 400);
+            }
             const passwordHash = await hashPassword(newPassword);
             const updated = await env.DB.prepare(`
                 UPDATE users SET password_hash = ?, auth_version = auth_version + 1, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND auth_version = ? AND deleted_at IS NULL
                 RETURNING id, username, display_name, auth_version
-            `).bind(passwordHash, userId, user.auth_version).first();
+            `).bind(passwordHash, userId, session.auth_version).first();
             if (!updated) return authJson({ error: '账号已变更，请重新登录' }, 409);
-            return authJson({ ...await userSession(env, updated, 'password'), message: '密码已更新' });
+            return authJson({ ...await userSession(env, updated, session.method, session.mfa), message: '密码已更新' });
         } catch (error) {
             console.error('❌ PUT /api/user/password 错误:', error.message);
             return jsonResponse({ error: '修改密码失败' }, 500);
@@ -1799,44 +1808,30 @@ async function queryAcrossSites(build) {
 
     // ===== 注销账号（匿名化：释放用户名与邮箱，保留投稿/评论的归属占位）=====
     if (path === '/api/user/account' && method === 'DELETE') {
-        const userId = await getAuthenticatedUserId(request, env);
-        if (!userId) return jsonResponse({ error: '未登录' }, 401);
-
-        const body = await request.json().catch(() => ({}));
-        const password = typeof body?.password === 'string' ? body.password : '';
-        if (!password) {
-            return jsonResponse({ error: '请输入当前密码以确认注销' }, 400);
-        }
-
+        const { session, denied } = await accountWrite();
+        if (denied) return denied;
+        const userId = session.sub;
         try {
-            const user = await env.DB.prepare(
-                'SELECT id, password_hash, deleted_at FROM users WHERE id = ?'
-            ).bind(userId).first();
-            if (!user) return jsonResponse({ error: '用户不存在' }, 404);
-            if (user.deleted_at) return jsonResponse({ error: '账号已注销' }, 409);
-
-            const passwordOk = await verifyPassword(password, user.password_hash);
-            if (!passwordOk) return jsonResponse({ error: '密码不正确' }, 401);
-
-            await env.DB.batch([
+            const [updated] = await env.DB.batch([
                 env.DB.prepare(`
                 UPDATE users
                 SET username = ?, display_name = ?, email = ?, password_hash = ?,
                     avatar_url = NULL, bio = NULL, deleted_at = CURRENT_TIMESTAMP, auth_version = auth_version + 1,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
+                WHERE id = ? AND auth_version = ? AND deleted_at IS NULL
             `).bind(
                 `deleted_${userId}`,
                 '已注销用户',
                 `deleted_${userId}@deleted.invalid`,
                 'deleted',
-                userId
+                userId, session.auth_version
                 ),
-                env.DB.prepare('DELETE FROM auth_totp WHERE user_id = ?').bind(userId),
-                env.DB.prepare('DELETE FROM auth_passkeys WHERE user_id = ?').bind(userId),
-                env.DB.prepare('DELETE FROM auth_recovery_codes WHERE user_id = ?').bind(userId),
+                ...['auth_totp', 'auth_passkeys', 'auth_recovery_codes'].map(table => env.DB.prepare(`
+                    DELETE FROM ${table} WHERE user_id = ?
+                    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND deleted_at IS NOT NULL)
+                `).bind(userId, userId)),
             ]);
-
+            if (!updated.meta.changes) return authJson({ error: '账号已变更，请重新登录' }, 409);
             return jsonResponse({ success: true, message: '账号已注销' });
         } catch (error) {
             console.error('❌ DELETE /api/user/account 错误:', error.message);
@@ -2173,7 +2168,7 @@ async function queryAcrossSites(build) {
     // ===== 审核通过 =====
     const approveMatch = path.match(/^\/api\/admin\/pending\/(fanart|shop)\/(\d+)$/);
     if (approveMatch && method === 'PUT') {
-        const denied = requirePermission(isAdmin, 'review');
+        const { denied } = await adminWrite('review');
         if (denied) return denied;
         try {
             const type = approveMatch[1];
@@ -2221,7 +2216,7 @@ async function queryAcrossSites(build) {
     // ===== 审核驳回 =====
     const rejectMatch = path.match(/^\/api\/admin\/pending\/(fanart|shop)\/(\d+)$/);
     if (rejectMatch && method === 'DELETE') {
-        const denied = requirePermission(isAdmin, 'review');
+        const { denied, body } = await adminWrite('review');
         if (denied) return denied;
         try {
             const type = rejectMatch[1];
@@ -2241,7 +2236,6 @@ async function queryAcrossSites(build) {
 
             const authorEmail = item.user_id ? await loadUserEmail(item.user_id) : null;
 
-            const body = await request.json().catch(() => ({}));
             const reason = body.reason || '未提供具体理由';
 
             const stmt = siteDb.prepare(`DELETE FROM ${table} WHERE id = ? AND status = 'pending'`);
@@ -2283,10 +2277,10 @@ async function queryAcrossSites(build) {
     }
 
     if (path === '/api/admin/daily' && method === 'POST') {
-        const denied = requirePermission(isAdmin, 'daily');
+        const { denied, body } = await adminWrite('daily');
         if (denied) return denied;
         try {
-            const { title, content, source_url, cover_url, publish_date, status } = await request.json();
+            const { title, content, source_url, cover_url, publish_date, status } = body;
             const stmt = siteDb.prepare(`
                 INSERT INTO daily (title, content, source_url, cover_url, publish_date, status)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -2307,11 +2301,11 @@ async function queryAcrossSites(build) {
 
     const dailyPutMatch = path.match(/^\/api\/admin\/daily\/(\d+)$/);
     if (dailyPutMatch && method === 'PUT') {
-        const denied = requirePermission(isAdmin, 'daily');
+        const { denied, body } = await adminWrite('daily');
         if (denied) return denied;
         try {
             const id = dailyPutMatch[1];
-            const { title, content, source_url, cover_url, publish_date, status } = await request.json();
+            const { title, content, source_url, cover_url, publish_date, status } = body;
             const stmt = siteDb.prepare(`
                 UPDATE daily SET title = ?, content = ?, source_url = ?, cover_url = ?, publish_date = ?, status = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
@@ -2332,7 +2326,7 @@ async function queryAcrossSites(build) {
 
     const dailyDeleteMatch = path.match(/^\/api\/admin\/daily\/(\d+)$/);
     if (dailyDeleteMatch && method === 'DELETE') {
-        const denied = requirePermission(isAdmin, 'daily');
+        const { denied } = await adminWrite('daily');
         if (denied) return denied;
         try {
             const id = dailyDeleteMatch[1];
@@ -2366,10 +2360,10 @@ async function queryAcrossSites(build) {
     }
 
     if (path === '/api/admin/fanart' && method === 'POST') {
-        const denied = requirePermission(isAdmin, 'fanart');
+        const { denied, body } = await adminWrite('fanart');
         if (denied) return denied;
         try {
-            const { title, author, description, image_url, bilibili_url, source_url, type, status, tags, attachments } = await request.json();
+            const { title, author, description, image_url, bilibili_url, source_url, type, status, tags, attachments } = body;
             const tagsJson = Array.isArray(tags) && tags.length > 0 ? JSON.stringify(tags.slice(0, 10)) : null;
             const attachmentsJson = Array.isArray(attachments) && attachments.length > 0
                 ? JSON.stringify(attachments.slice(0, ATTACHMENT_MAX_COUNT))
@@ -2394,11 +2388,11 @@ async function queryAcrossSites(build) {
 
     const fanartPutMatch = path.match(/^\/api\/admin\/fanart\/(\d+)$/);
     if (fanartPutMatch && method === 'PUT') {
-        const denied = requirePermission(isAdmin, 'fanart');
+        const { denied, body } = await adminWrite('fanart');
         if (denied) return denied;
         try {
             const id = fanartPutMatch[1];
-            const { title, author, description, image_url, bilibili_url, source_url, type, status, tags, attachments } = await request.json();
+            const { title, author, description, image_url, bilibili_url, source_url, type, status, tags, attachments } = body;
             const tagsJson = Array.isArray(tags) && tags.length > 0 ? JSON.stringify(tags.slice(0, 10)) : null;
             const attachmentsJson = Array.isArray(attachments) && attachments.length > 0
                 ? JSON.stringify(attachments.slice(0, ATTACHMENT_MAX_COUNT))
@@ -2423,7 +2417,7 @@ async function queryAcrossSites(build) {
 
     const fanartDeleteMatch = path.match(/^\/api\/admin\/fanart\/(\d+)$/);
     if (fanartDeleteMatch && method === 'DELETE') {
-        const denied = requirePermission(isAdmin, 'fanart');
+        const { denied } = await adminWrite('fanart');
         if (denied) return denied;
         try {
             const id = fanartDeleteMatch[1];
@@ -2457,10 +2451,10 @@ async function queryAcrossSites(build) {
     }
 
     if (path === '/api/admin/shop' && method === 'POST') {
-        const denied = requirePermission(isAdmin, 'shop');
+        const { denied, body } = await adminWrite('shop');
         if (denied) return denied;
         try {
-            const { title, description, price, image_url, bilibili_url, xianyu_url, other_url, status } = await request.json();
+            const { title, description, price, image_url, bilibili_url, xianyu_url, other_url, status } = body;
             const stmt = siteDb.prepare(`
                 INSERT INTO shop (title, description, price, image_url, bilibili_url, xianyu_url, other_url, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -2481,11 +2475,11 @@ async function queryAcrossSites(build) {
 
     const shopPutMatch = path.match(/^\/api\/admin\/shop\/(\d+)$/);
     if (shopPutMatch && method === 'PUT') {
-        const denied = requirePermission(isAdmin, 'shop');
+        const { denied, body } = await adminWrite('shop');
         if (denied) return denied;
         try {
             const id = shopPutMatch[1];
-            const { title, description, price, image_url, bilibili_url, xianyu_url, other_url, status } = await request.json();
+            const { title, description, price, image_url, bilibili_url, xianyu_url, other_url, status } = body;
             const stmt = siteDb.prepare(`
                 UPDATE shop SET title = ?, description = ?, price = ?, image_url = ?, bilibili_url = ?, xianyu_url = ?, other_url = ?, status = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
@@ -2578,8 +2572,12 @@ async function queryAcrossSites(build) {
             const comment = await siteDb.prepare('SELECT user_id FROM comments WHERE id = ?').bind(id).first();
             if (!comment) return jsonResponse({ error: '评论不存在' }, 404);
 
-            if (comment.user_id !== userId && !adminHasPermission(await readAdminSession(request, env), 'review')) {
-                return jsonResponse({ error: '无权删除' }, 403);
+            if (comment.user_id !== userId) {
+                const moderator = await readAdminSession(request, env);
+                if (!adminHasPermission(moderator, 'review')) return jsonResponse({ error: '无权删除' }, 403);
+                const body = await request.json().catch(() => ({}));
+                const denied = await requireReauth(request, env, 'admin', moderator, body);
+                if (denied) return denied;
             }
 
             await siteDb.prepare('UPDATE comments SET status = ? WHERE id = ?').bind('deleted', id).run();
@@ -2858,10 +2856,9 @@ async function queryAcrossSites(build) {
 
     // ===== 管理特别感谢（写入 R2） =====
     if (path === '/api/admin/thanks' && method === 'PUT') {
-        const denied = requirePermission(isAdmin, 'thanks');
+        const { denied, body } = await adminWrite('thanks');
         if (denied) return denied;
         try {
-            const body = await request.json();
             const data = body.data;
             if (!Array.isArray(data)) {
                 return jsonResponse({ error: '数据格式错误，需要数组' }, 400);
@@ -2884,7 +2881,7 @@ async function queryAcrossSites(build) {
 
     const shopDeleteMatch = path.match(/^\/api\/admin\/shop\/(\d+)$/);
     if (shopDeleteMatch && method === 'DELETE') {
-        const denied = requirePermission(isAdmin, 'shop');
+        const { denied } = await adminWrite('shop');
         if (denied) return denied;
         try {
             const id = shopDeleteMatch[1];

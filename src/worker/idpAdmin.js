@@ -1,4 +1,5 @@
 import * as openpgp from 'openpgp';
+import { requireReauth } from './reauth.js';
 import { normalizeIssuer, validateRegistration } from './oidc.js';
 
 const PROVIDER_SCOPES = new Set(['openid', 'profile', 'email', 'offline_access']);
@@ -659,13 +660,19 @@ export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent, 
         if (!admin) return jsonResponse({ error: '请先登录' }, 401);
         if (admin.canManageIdp !== true) return jsonResponse({ error: '无权管理 IdP' }, 403);
         const viewer = { id: admin.sub, username: admin.username, role: admin.role };
+        let body;
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
+            body = request.body ? await readJsonBody(request) : {};
+            const denied = await requireReauth(request, env, 'admin', admin, body);
+            if (denied) return denied;
+        }
 
         if (path === '/api/idp-admin/clients') {
             if (request.method === 'GET') {
                 return jsonResponse({ ...(await listClients(env)), viewer });
             }
             if (request.method === 'POST') {
-                const result = await createClient(env, await readJsonBody(request));
+                const result = await createClient(env, body);
                 auditMutation(env, ctx, logAuditEvent, request, 'create', viewer, 'oidc_dynamic_clients', null, {
                     client_id: result.client.client_id,
                     client_name: result.client.client_name,
@@ -692,7 +699,7 @@ export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent, 
         if (clientMatch) {
             const clientId = decodeClientId(clientMatch[1]);
             if (request.method === 'PUT' || request.method === 'PATCH') {
-                const result = await updateClient(env, clientId, await readJsonBody(request));
+                const result = await updateClient(env, clientId, body);
                 auditMutation(env, ctx, logAuditEvent, request, 'update', viewer, 'oidc_dynamic_clients', null, {
                     client_id: result.client.client_id,
                     client_name: result.client.client_name,
@@ -719,7 +726,6 @@ export async function handleIdpAdminRequest(request, env, ctx, { logAuditEvent, 
         if (gpgMatch) {
             const adminId = parseAdminId(gpgMatch[1]);
             if (request.method === 'PUT' || request.method === 'PATCH') {
-                const body = await readJsonBody(request);
                 const publicKey = typeof body.public_key === 'string' ? body.public_key : '';
                 const result = await setAdminGpgKey(env, adminId, publicKey);
                 auditMutation(env, ctx, logAuditEvent, request, 'update', viewer, 'admins', adminId, {

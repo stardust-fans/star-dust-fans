@@ -62,23 +62,25 @@ async function addTag() {
   try {
     await adminFetch('/admin/tags', {
       method: 'POST',
+      action: `添加标签「${name}」`,
       body: JSON.stringify({ name }),
     });
     newTagName.value = '';
     showToast('已添加', 'success');
     await load();
   } catch (e) {
+    if (e.name === 'AbortError') return;
     showToast(e.message || '添加失败', 'error');
   }
 }
 
 async function removeTag(tag) {
-  if (!confirm(`删除标签「${tag.name}」？作品上的此标签不会自动移除。`)) return;
   try {
-    await adminFetch(`/admin/tags/${tag.id}`, { method: 'DELETE' });
+    await adminFetch(`/admin/tags/${tag.id}`, { method: 'DELETE', action: `删除标签「${tag.name}」`, detail: '作品上的此标签不会自动移除。' });
     showToast('已删除', 'success');
     await load();
   } catch (e) {
+    if (e.name === 'AbortError') return;
     showToast(e.message || '删除失败', 'error');
   }
 }

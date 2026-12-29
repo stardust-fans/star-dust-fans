@@ -1,14 +1,16 @@
+import { reauthFetch } from './reauthFetch.js';
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { useLogin } from '../public/composables/useLogin.js';
 import './auth.css';
 
-export async function accountRequest(role, path, body, authenticated = false) {
+export async function accountRequest(role, path, body, authenticated = false, confirmation = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (authenticated && role === 'user') {
     const token = useLogin().getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
-  const response = await fetch(`/api/${role}/auth/${path}`, {
+  const response = await reauthFetch(`/api/${role}/auth/${path}`, {
+    ...(authenticated ? confirmation : {}), role,
     method: body === undefined ? 'GET' : 'POST',
     headers,
     body: JSON.stringify(body),
@@ -40,7 +42,9 @@ function requireWebAuthn() {
 export async function createPasskey(role, authorization, name) {
   requireWebAuthn();
   const settings = !authorization.ticket;
-  const { options, challengeId } = await accountRequest(role, 'passkey/register/options', authorization, settings);
+  const { options, challengeId } = await accountRequest(role, 'passkey/register/options', authorization, settings, {
+    action: `添加 Passkey「${name}」`,
+  });
   const response = await startRegistration({ optionsJSON: options });
   return { name, response, challengeId, ticket: authorization.ticket };
 }

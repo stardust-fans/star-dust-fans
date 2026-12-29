@@ -370,20 +370,21 @@ async function submitForm(payload) {
     if (editingClient.value) {
       await request(`/clients/${encodeURIComponent(editingClient.value.client_id)}`, {
         method: 'PUT',
+        action: `修改接入应用「${editingClient.value.client_name}」`,
         json: payload,
       });
       resetForm();
       await loadClients();
       showToast('客户端修改已保存', 'success');
     } else {
-      const data = await request('/clients', { method: 'POST', json: payload });
+      const data = await request('/clients', { method: 'POST', action: `创建接入应用「${payload.client_name}」`, json: payload });
       resetForm();
       showSecretResult('客户端已创建', data);
       showToast('客户端已创建', 'success');
       loadClients();
     }
   } catch (error) {
-    if (error.status !== 401) formError.value = error.message || '保存失败';
+    if (error.name !== 'AbortError' && error.status !== 401) formError.value = error.message || '保存失败';
   } finally {
     formSaving.value = false;
   }
@@ -391,29 +392,27 @@ async function submitForm(payload) {
 
 async function rotateSecret(client) {
   if (!client.has_secret) return;
-  if (!confirm(`轮换「${client.client_name}」的 Client Secret？旧密钥会立即失效。`)) return;
   actionBusy.value = true;
   try {
-    const data = await request(`/clients/${encodeURIComponent(client.client_id)}/rotate-secret`, { method: 'POST' });
+    const data = await request(`/clients/${encodeURIComponent(client.client_id)}/rotate-secret`, { method: 'POST', action: `轮换「${client.client_name}」的 Client Secret`, detail: '旧密钥会立即失效。' });
     showSecretResult('密钥已轮换', data);
     showToast('Client Secret 已轮换', 'success');
     loadClients();
   } catch (error) {
-    if (error.status !== 401) showToast(error.message || '轮换失败', 'error');
+    if (error.name !== 'AbortError' && error.status !== 401) showToast(error.message || '轮换失败', 'error');
   } finally {
     actionBusy.value = false;
   }
 }
 
 async function deleteClient(client) {
-  if (!confirm(`删除接入应用「${client.client_name}」？它已签发的 Access / Refresh Token 会同时被吊销，此操作不可撤销。`)) return;
   actionBusy.value = true;
   try {
-    await request(`/clients/${encodeURIComponent(client.client_id)}`, { method: 'DELETE' });
+    await request(`/clients/${encodeURIComponent(client.client_id)}`, { method: 'DELETE', action: `删除接入应用「${client.client_name}」`, detail: '它已签发的 Access / Refresh Token 会同时被吊销，此操作不可撤销。' });
     await loadClients();
     showToast('客户端已删除', 'info');
   } catch (error) {
-    if (error.status !== 401) showToast(error.message || '删除失败', 'error');
+    if (error.name !== 'AbortError' && error.status !== 401) showToast(error.message || '删除失败', 'error');
   } finally {
     actionBusy.value = false;
   }

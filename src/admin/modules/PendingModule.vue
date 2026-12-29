@@ -52,8 +52,8 @@
             <td>{{ formatDate(item.created_at) }}</td>
             <td>
               <div class="actions">
-                <button class="edit-btn" @click="approve(item)">通过</button>
-                <button class="delete-btn" @click="openRejectModal(item)">驳回</button>
+                <button class="edit-btn" :disabled="busy" @click="approve(item)">通过</button>
+                <button class="delete-btn" :disabled="busy" @click="openRejectModal(item)">驳回</button>
               </div>
             </td>
           </tr>
@@ -62,7 +62,7 @@
     </div>
 
     <!-- 驳回弹窗 -->
-    <div v-if="showRejectModal" class="modal-overlay" @click.self="showRejectModal = false">
+    <div v-if="showRejectModal" class="modal-overlay" @click.self="closeRejectModal">
       <div class="modal-content">
         <h3>驳回投稿</h3>
         <p class="modal-hint">请输入驳回理由（将发送给投稿人）</p>
@@ -73,8 +73,8 @@
           rows="4"
         ></textarea>
         <div class="modal-actions">
-          <button class="btn btn-danger" @click="confirmReject">确认驳回</button>
-          <button class="btn btn-outline" @click="showRejectModal = false">取消</button>
+          <button class="btn btn-danger" :disabled="busy" @click="confirmReject">确认驳回</button>
+          <button class="btn btn-outline" :disabled="busy" @click="closeRejectModal">取消</button>
         </div>
       </div>
     </div>
@@ -117,6 +117,7 @@ const { showToast } = useToast();
 const items = ref([]);
 const loading = ref(true);
 const loadError = ref(false);
+const busy = ref(false);
 
 const showRejectModal = ref(false);
 const rejectReason = ref('');
@@ -158,41 +159,57 @@ function openPreview(item) {
 }
 
 function openRejectModal(item) {
+  if (busy.value) return;
   currentRejectItem.value = item;
   rejectReason.value = '';
   showRejectModal.value = true;
 }
 
+function closeRejectModal() {
+  if (!busy.value) showRejectModal.value = false;
+}
+
 async function approve(item) {
-  if (!confirm(`确认通过「${item.title || '无题'}」？`)) return;
+  if (busy.value) return;
+  busy.value = true;
   try {
     await adminFetch(`/admin/pending/${item.type}/${item.id}`, {
       method: 'PUT',
+      action: `通过投稿「${item.title || '无题'}」`,
       body: JSON.stringify({ action: 'approve' }),
     });
     showToast('已通过', 'success');
     await loadItems();
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
+  } finally {
+    busy.value = false;
   }
 }
 
 async function confirmReject() {
+  if (busy.value) return;
   if (!rejectReason.value.trim()) {
     showToast('请输入驳回理由', 'error');
     return;
   }
   const item = currentRejectItem.value;
+  busy.value = true;
   try {
     await adminFetch(`/admin/pending/${item.type}/${item.id}`, {
       method: 'DELETE',
+      action: `驳回投稿「${item.title || '无题'}」`,
       body: JSON.stringify({ reason: rejectReason.value.trim() }),
     });
     showToast('已驳回', 'info');
     showRejectModal.value = false;
     await loadItems();
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast('❌ ' + error.message, 'error');
+  } finally {
+    busy.value = false;
   }
 }
 

@@ -147,6 +147,7 @@
 
       <section class="settings-card">
         <h2 class="settings-card-title">登录安全</h2>
+        <p class="settings-hint">此处管理前台账号。管理员请前往<a href="/admin/#/security">后台个人安全</a>设置双重验证。</p>
         <AccountSecurity role="user" @expired="securityExpired" />
       </section>
 
@@ -154,15 +155,6 @@
       <section class="settings-card">
         <h2 class="settings-card-title">修改密码</h2>
         <form class="settings-form" @submit.prevent="savePassword">
-          <div class="form-group">
-            <label for="current-password">当前密码</label>
-            <input
-              id="current-password"
-              v-model="form.currentPassword"
-              type="password"
-              autocomplete="current-password"
-            />
-          </div>
           <div class="form-group">
             <label for="new-password">新密码</label>
             <input
@@ -198,15 +190,6 @@
           注销后无法再登录，用户名与邮箱会被释放，头像和简介会被清空；你已发布的投稿与评论会保留，作者显示为「已注销用户」。此操作不可撤销。
         </p>
         <form class="settings-form" @submit.prevent="deleteAccount">
-          <div class="form-group">
-            <label for="delete-password">输入当前密码以确认</label>
-            <input
-              id="delete-password"
-              v-model="deletePassword"
-              type="password"
-              autocomplete="current-password"
-            />
-          </div>
           <p v-if="deleteMessage" class="settings-message">{{ deleteMessage }}</p>
           <button type="submit" class="btn-danger" :disabled="isDeleting">
             {{ isDeleting ? "处理中…" : "注销我的账号" }}
@@ -221,13 +204,14 @@
 import { ref, reactive, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import AccountSecurity from "../../shared/AccountSecurity.vue";
+import { reauthFetch } from "../../shared/reauthFetch.js";
 import { API_BASE } from "../../shared/api.js";
 import { useLogin } from "../composables/useLogin.js";
 import { useAvatarUpload } from "../composables/useAvatarUpload.js";
 import { useBackgroundPreference } from "../composables/useBackgroundPreference.js";
 
 const router = useRouter();
-const { getToken, isAuthenticated, refreshUser, saveSession, clearSession, logout } = useLogin();
+const { getToken, isAuthenticated, refreshUser, requireMfaLogin, saveSession, clearSession, logout } = useLogin();
 const { uploadAvatar, isUploading } = useAvatarUpload();
 const { backgroundEnabled, setBackgroundEnabled } = useBackgroundPreference();
 
@@ -241,7 +225,6 @@ const profileMessage = ref("");
 const usernameMessage = ref("");
 const passwordMessage = ref("");
 const deleteMessage = ref("");
-const deletePassword = ref("");
 
 const isSavingProfile = ref(false);
 const isSavingUsername = ref(false);
@@ -252,7 +235,6 @@ const form = reactive({
   displayName: "",
   bio: "",
   username: "",
-  currentPassword: "",
   newPassword: "",
   confirmPassword: "",
 });
@@ -263,7 +245,7 @@ const displayName = computed(
 const initial = computed(() => (displayName.value || "?")[0].toUpperCase());
 
 async function api(path, options = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await reauthFetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -272,6 +254,7 @@ async function api(path, options = {}) {
     },
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && data.code === "mfa_required") requireMfaLogin();
   if (!response.ok) throw new Error(data.error || `请求失败（HTTP ${response.status}）`);
   if (data.token && data.user) saveSession(data);
   return data;
@@ -369,6 +352,7 @@ async function saveUsername() {
   isSavingUsername.value = true;
   try {
     const result = await api("/user/username", {
+      action: `将用户名改为「${form.username.trim()}」`,
       method: "PUT",
       body: JSON.stringify({ username: form.username.trim() }),
     });
@@ -381,7 +365,7 @@ async function saveUsername() {
     await refreshUser();
     usernameMessage.value = "用户名已更新，下次登录请使用新用户名";
   } catch (error) {
-    usernameMessage.value = error.message || "修改失败";
+    if (error.name !== "AbortError") usernameMessage.value = error.message || "修改失败";
   } finally {
     isSavingUsername.value = false;
   }
@@ -403,18 +387,17 @@ async function savePassword() {
   isSavingPassword.value = true;
   try {
     await api("/user/password", {
+      action: "修改密码",
       method: "PUT",
       body: JSON.stringify({
-        current_password: form.currentPassword,
         new_password: form.newPassword,
       }),
     });
-    form.currentPassword = "";
     form.newPassword = "";
     form.confirmPassword = "";
     passwordMessage.value = "密码已更新";
   } catch (error) {
-    passwordMessage.value = error.message || "修改失败";
+    if (error.name !== "AbortError") passwordMessage.value = error.message || "修改失败";
   } finally {
     isSavingPassword.value = false;
   }
@@ -424,28 +407,24 @@ async function savePassword() {
 async function deleteAccount() {
   deleteMessage.value = "";
 
-  if (!deletePassword.value) {
-    deleteMessage.value = "请输入当前密码";
-    return;
-  }
-  if (!window.confirm("确定要注销账号吗？此操作不可撤销。")) return;
-
   isDeleting.value = true;
   try {
     await api("/user/account", {
       method: "DELETE",
-      body: JSON.stringify({ password: deletePassword.value }),
+      action: "注销账号",
+      detail: "注销后无法再登录，此操作不可撤销。",
     });
     window.alert("账号已注销，感谢曾经的陪伴。");
     logout();
   } catch (error) {
-    deleteMessage.value = error.message || "注销失败";
+    if (error.name !== "AbortError") deleteMessage.value = error.message || "注销失败";
   } finally {
     isDeleting.value = false;
   }
 }
 
-function securityExpired() {
+function securityExpired(code) {
+  if (code === "mfa_required") return requireMfaLogin();
   clearSession();
   router.replace({ name: "login", query: { return_to: "/settings" } });
 }

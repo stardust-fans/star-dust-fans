@@ -167,16 +167,18 @@ async function loadData() {
 }
 
 async function blockAlbum(album) {
-  if (!confirm(`隐藏《${album.name}》的整张专辑歌词？该专辑下所有曲目都会从全站歌词页隐藏。`)) return;
   busy.value = true;
   try {
     await adminFetch('/admin/lrc/blacklist', {
       method: 'POST',
+      action: `隐藏《${album.name}》的整张专辑歌词`,
+      detail: '该专辑下所有曲目都会从全站歌词页隐藏。',
       body: JSON.stringify({ album_slug: album.slug, song_title: '' }),
     });
     await loadEntries();
     showToast(`已隐藏整张专辑「${album.name}」`, 'success');
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast(error.message || '隐藏失败', 'error');
   } finally {
     busy.value = false;
@@ -184,16 +186,17 @@ async function blockAlbum(album) {
 }
 
 async function blockSong(album, song) {
-  if (!confirm(`隐藏《${album.name}》中的「${song.title}」？`)) return;
   busy.value = true;
   try {
     await adminFetch('/admin/lrc/blacklist', {
       method: 'POST',
+      action: `隐藏《${album.name}》中的「${song.title}」`,
       body: JSON.stringify({ album_slug: album.slug, song_title: song.title }),
     });
     await loadEntries();
     showToast(`已隐藏「${song.title}」`, 'success');
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast(error.message || '隐藏失败', 'error');
   } finally {
     busy.value = false;
@@ -204,13 +207,13 @@ async function unblock(entry) {
   const label = entry.song_title
     ? `「${entry.song_title}」（${albumTitle(entry.album_slug)}）`
     : `《${albumTitle(entry.album_slug)}》整张专辑`;
-  if (!confirm(`解除 ${label} 的隐藏？`)) return;
   busy.value = true;
   try {
-    await adminFetch(`/admin/lrc/blacklist/${entry.id}`, { method: 'DELETE' });
+    await adminFetch(`/admin/lrc/blacklist/${entry.id}`, { method: 'DELETE', action: `解除 ${label} 的隐藏` });
     await loadEntries();
     showToast('已解除隐藏', 'success');
   } catch (error) {
+    if (error.name === 'AbortError') return;
     showToast(error.message || '解除失败', 'error');
   } finally {
     busy.value = false;

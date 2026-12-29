@@ -102,8 +102,9 @@ router.beforeEach(async (to) => {
   try {
     const response = await fetch(`${API_BASE}/user/profile`, { headers: { Authorization: `Bearer ${token}` } });
     if (response.status === 401) {
+      const data = await response.json().catch(() => ({}));
       clearSession();
-      return { name: "login", query: { return_to: to.fullPath } };
+      return { name: "login", query: { return_to: to.fullPath, ...(data.code === "mfa_required" ? { reauth: "mfa" } : {}) } };
     }
     if (response.ok && (await response.json()).username_change_required && to.name !== "change-username") {
       return { name: "change-username", query: { return_to: to.fullPath } };

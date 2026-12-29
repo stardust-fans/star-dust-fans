@@ -91,13 +91,32 @@ export function useLogin() {
     return getCookie("authToken");
   }
 
+  function requireMfaLogin() {
+    clearSession();
+    const { pathname, search } = window.location;
+    const query = pathname === "/login" ? new URLSearchParams(search)
+      : new URLSearchParams({ return_to: pathname + search });
+    if (pathname === "/login" && query.get("reauth") === "mfa") return;
+    query.set("reauth", "mfa");
+    window.location.replace(`/login?${query}`);
+  }
+
   async function refreshUser() {
     const token = getToken();
     if (!token) return null;
     const response = await fetch(`${API_BASE}/user/profile`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      if (response.status === 401) {
+        const data = await response.json().catch(() => ({}));
+        if (data.code === "mfa_required") {
+          requireMfaLogin();
+          throw Object.assign(new Error(data.error || "请重新登录并完成双重验证"), { code: data.code });
+        }
+      }
+      return null;
+    }
     const profile = await response.json();
     const user = { id: profile.id, username: profile.username, display_name: profile.display_name, username_change_required: profile.username_change_required };
     setCookie("user", JSON.stringify(user), 7);
@@ -116,6 +135,7 @@ export function useLogin() {
     getUser,
     getToken,
     refreshUser,
+    requireMfaLogin,
     isAuthenticated,
     isLoading,
     error,
