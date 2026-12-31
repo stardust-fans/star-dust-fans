@@ -265,10 +265,10 @@ const sparkles = [
 
 @keyframes sd-ny-sway {
   from {
-    transform: rotate(-2.6deg);
+    transform: rotate(-8.5deg);
   }
   to {
-    transform: rotate(2.6deg);
+    transform: rotate(8.5deg);
   }
 }
 
