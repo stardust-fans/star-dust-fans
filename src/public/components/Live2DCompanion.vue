@@ -10,7 +10,9 @@
 </template>
 
 <script setup>
-import { onMounted, onBeforeUnmount, ref, computed } from 'vue';
+import { onMounted, onBeforeUnmount, ref, computed, watch } from 'vue';
+import { NEW_YEAR_GREETING } from '../lib/newYear.js';
+import { useNewYearEffects } from '../composables/useNewYearEffects.js';
 
 const props = defineProps({
   size: { type: Number, default: 260 },
@@ -22,6 +24,9 @@ const containerRef = ref(null);
 const stageRef = ref(null);
 let instance = null;
 let disposed = false;
+const { newYearEffectsActive, newYearSeasonYear } = useNewYearEffects();
+let stageReady = false;
+let greetedYear = null;
 
 const MESSAGES = [
   '今天也要元气满满哦～',
@@ -218,6 +223,53 @@ function onGlobalMouseUp(e) {
   }
 }
 
+function hasGreetedNewYear(year) {
+  if (greetedYear === year) return true;
+  try {
+    return window.sessionStorage.getItem(`sd-new-year-greeted-${year}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberNewYearGreeting(year) {
+  greetedYear = year;
+  try {
+    window.sessionStorage.setItem(`sd-new-year-greeted-${year}`, '1');
+  } catch {
+    // 隐私模式 / 存储被禁用时只在当前页生命周期内去重
+  }
+}
+
+function maybeGreetNewYear() {
+  if (!instance || disposed || !stageReady) return;
+  if (!newYearEffectsActive.value) return;
+
+  const year = newYearSeasonYear.value;
+  if (year === null || hasGreetedNewYear(year)) return;
+
+  try {
+    instance.tipsMessage(NEW_YEAR_GREETING, 5000, 8);
+    rememberNewYearGreeting(year);
+    console.log('[Live2D] 新年祝福:', NEW_YEAR_GREETING);
+  } catch (err) {
+    console.warn('[Live2D] 新年祝福失败：', err?.message || err);
+  }
+}
+
+// 舞台入场后由 onStageSlideIn 触发；如果跨年或重新打开开关时舞台已入场，
+// 监听状态变化立即补上问候。同一浏览器会话内每年只自动说一次。
+watch([newYearEffectsActive, newYearSeasonYear], maybeGreetNewYear);
+
+// 关闭新年氛围时，把还在展示的新年祝福一并收起。
+watch(newYearEffectsActive, (active) => {
+  if (!active && instance) {
+    try {
+      instance.clearTips();
+    } catch {}
+  }
+});
+
 onMounted(async () => {
   if (window.matchMedia('(pointer: coarse)').matches) return;
   if (window.matchMedia('(max-width: 768px)').matches) return;
@@ -255,6 +307,10 @@ onMounted(async () => {
       },
     });
     console.log('[Live2D] oh-my-live2d 加载成功', instance);
+    instance.onStageSlideIn(() => {
+      stageReady = true;
+      maybeGreetNewYear();
+    });
   } catch (err) {
     console.warn('[Live2D] 加载失败：', err?.message || err);
   }
@@ -299,6 +355,7 @@ function pickExpression() {
 
 onBeforeUnmount(() => {
   disposed = true;
+  stageReady = false;
   document.removeEventListener('mousedown', onGlobalMouseDown);
   document.removeEventListener('mousemove', onGlobalMouseMove);
   document.removeEventListener('mouseup', onGlobalMouseUp);
