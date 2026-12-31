@@ -3202,6 +3202,12 @@ a {
   gap: 24px;
 }
 
+.settings-toggle-row + .settings-toggle-row {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
 .settings-toggle-text {
   min-width: 0;
 }

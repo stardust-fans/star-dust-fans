@@ -39,6 +39,30 @@
             </button>
           </div>
         </div>
+
+        <div class="settings-toggle-row">
+          <div class="settings-toggle-text">
+            <div class="settings-toggle-title">新年灯笼与祝福</div>
+            <p class="settings-hint">
+              每年 1 月 1 日至 2 月底自动挂上灯笼，桌宠会送上一句「新年快乐」；3 月 1 日自动收起。仅保存在当前浏览器。
+            </p>
+          </div>
+          <div class="settings-switch">
+            <span class="settings-switch-state" aria-hidden="true">
+              {{ newYearEffectsEnabled ? '已开启' : '已关闭' }}
+            </span>
+            <button
+              type="button"
+              class="toggle-switch"
+              role="switch"
+              :aria-checked="newYearEffectsEnabled"
+              aria-label="新年灯笼与祝福"
+              @click="setNewYearEffectsEnabled(!newYearEffectsEnabled)"
+            >
+              <span class="toggle-switch-knob"></span>
+            </button>
+          </div>
+        </div>
       </section>
 
       <!-- 头像 -->
@@ -209,11 +233,13 @@ import { API_BASE } from "../../shared/api.js";
 import { useLogin } from "../composables/useLogin.js";
 import { useAvatarUpload } from "../composables/useAvatarUpload.js";
 import { useBackgroundPreference } from "../composables/useBackgroundPreference.js";
+import { useNewYearEffects } from "../composables/useNewYearEffects.js";
 
 const router = useRouter();
 const { getToken, isAuthenticated, refreshUser, requireMfaLogin, saveSession, clearSession, logout } = useLogin();
 const { uploadAvatar, isUploading } = useAvatarUpload();
 const { backgroundEnabled, setBackgroundEnabled } = useBackgroundPreference();
+const { newYearEffectsEnabled, setNewYearEffectsEnabled } = useNewYearEffects();
 
 const profile = ref({});
 const isLoading = ref(true);
