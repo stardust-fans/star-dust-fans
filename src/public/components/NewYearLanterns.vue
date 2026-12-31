@@ -160,7 +160,7 @@ const sparkles = [
 .new-year-lantern {
   --ny-w: 92px;
   --ny-top: 46px;
-  --ny-sway: 7s;
+  --ny-sway: 5.2s;
   --ny-delay: 0s;
   position: absolute;
   top: var(--ny-top);
@@ -168,6 +168,7 @@ const sparkles = [
   transform-origin: 50% 0;
   animation: sd-ny-sway var(--ny-sway) ease-in-out var(--ny-delay) infinite alternate;
   filter: drop-shadow(0 9px 12px rgba(72, 5, 16, 0.38));
+  will-change: transform;
 }
 
 .new-year-lantern__art {
@@ -203,30 +204,30 @@ const sparkles = [
 
 .new-year-lantern--left-large {
   left: max(8px, calc((100vw - 1200px) / 2 - 92px));
-  --ny-sway: 7.2s;
-  --ny-delay: -2.4s;
+  --ny-sway: 5.8s;
+  --ny-delay: -1.9s;
 }
 
 .new-year-lantern--left-small {
   left: calc((100vw - 1200px) / 2 + 12px);
   --ny-w: 56px;
   --ny-top: 40px;
-  --ny-sway: 5.4s;
+  --ny-sway: 4.6s;
   --ny-delay: -0.8s;
 }
 
 .new-year-lantern--right-large {
   right: max(8px, calc((100vw - 1200px) / 2 - 92px));
-  --ny-sway: 8.1s;
-  --ny-delay: -4.1s;
+  --ny-sway: 6.4s;
+  --ny-delay: -3.3s;
 }
 
 .new-year-lantern--right-small {
   right: calc((100vw - 1200px) / 2 + 12px);
   --ny-w: 56px;
   --ny-top: 40px;
-  --ny-sway: 6.1s;
-  --ny-delay: -2.7s;
+  --ny-sway: 5.1s;
+  --ny-delay: -2.2s;
 }
 
 .new-year-sparkle {
@@ -264,10 +265,10 @@ const sparkles = [
 
 @keyframes sd-ny-sway {
   from {
-    transform: rotate(-1.2deg);
+    transform: rotate(-2.6deg);
   }
   to {
-    transform: rotate(1.2deg);
+    transform: rotate(2.6deg);
   }
 }
 
